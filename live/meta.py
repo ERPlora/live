@@ -27,7 +27,8 @@ Base runs its query as the person of the request (``base.notice.list``), fills i
 the shell tells each new row once on the device.
 
 A module declares the steps it adds to the charge of Sales too (``CheckoutStep``): the component of its own that
-Sales mounts between the amount and the tenders, without knowing the module.
+Sales mounts between the amount and the tenders, without knowing the module, and the query of its own that says
+whether the business asks for it, when it may not.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -206,11 +207,18 @@ class CheckoutStep:
     step inside the charge; it reads and writes through the module's own operations, and Sales mounts the steps of the
     modules on without knowing them. What a step adds to a payment is charged with the sale but kept apart from its
     total: never its price, never taxed. Shown to whoever has ``permission``.
+
+    A step the business may not ask for names ``operation``, a query of the module: the step is asked while every
+    ``asked_when`` passes on its first row (no conditions: having a row is enough), and ``refresh_on`` names the events
+    that may change that. Without ``operation`` it is asked wherever the module is on.
     """
 
     key: str
     component: str
     permission: str | None = None
+    operation: str | None = None
+    asked_when: Sequence[SetupCheck] = ()
+    refresh_on: Sequence[str] = ()
 
 
 @dataclass(frozen=True)

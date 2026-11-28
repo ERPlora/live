@@ -2,14 +2,16 @@
 
 A step names the Vue component of its module that paints it and, if not everybody sees it, a permission of the
 module; only a module declares one (E006), as a list of ``CheckoutStep`` (E009) with a permission of its own (E011),
-a snake_case key unique in its list (E013) and the name of a component, never a path (E028).
+a snake_case key unique in its list (E013) and the name of a component, never a path (E028). A step the business
+may not ask for names the query of its module that says whether it does (E010), its conditions on that query's first
+row (E016) and the events that may change it (E012).
 """
 
 import dataclasses
 
 import pytest
 from django.apps import apps
-from live.meta import CheckoutStep, LiveAppConfig, Widget
+from live.meta import CheckoutStep, LiveAppConfig, SetupCheck, Widget
 # known and run are the fixtures of the app metadata check: the stand-ins run through it as the installed apps.
 from tests.test_checks import ids, known, module, platform, run
 
@@ -26,6 +28,66 @@ def test_a_checkout_step_names_its_component_and_needs_no_permission_by_default(
     declared = CheckoutStep(key="tip", component="TipStep")
 
     assert (declared.key, declared.component, declared.permission) == ("tip", "TipStep", None)
+
+
+def test_a_checkout_step_is_asked_in_every_business_by_default():
+    declared = CheckoutStep(key="tip", component="TipStep")
+
+    assert (declared.operation, declared.asked_when, declared.refresh_on) == (None, (), ())
+
+
+def asked(**overrides):
+    """A step of stock's that the business asks for while the first row of its query is ``enabled``."""
+    fields = {
+        "operation": "stock.catalog.status",
+        "asked_when": [SetupCheck(field="enabled", truthy=True)],
+        "refresh_on": ["stock.item.created"],
+    }
+    return step("catalog", component="CatalogStep", **{**fields, **overrides})
+
+
+def test_a_checkout_step_asked_by_a_query_of_its_module_passes(run):
+    having_a_row = step("count", component="CountStep", operation="stock.item.count")
+
+    assert run(module("stock", checkout=[asked(), having_a_row])) == []
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["sale.sale.list", "stock.item.archive", "stock.nothing.here", "", 3],
+)
+def test_a_checkout_step_asked_by_what_is_no_query_of_its_module_is_e010(run, operation):
+    [message] = run(module("stock", checkout=[asked(operation=operation)]))
+
+    assert message.id == "live.E010"
+    assert "checkout" in message.msg
+    assert repr(operation) in message.msg
+
+
+@pytest.mark.parametrize("overrides", [{"refresh_on": ["stock.item.created"]}, {"asked_when": [SetupCheck(field="enabled", truthy=True)]}])
+def test_a_checkout_step_with_conditions_but_no_query_is_e010(run, overrides):
+    [message] = run(module("stock", checkout=[step("catalog", component="CatalogStep", **overrides)]))
+
+    assert message.id == "live.E010"
+    assert "'catalog'" in message.msg
+
+
+def test_a_checkout_step_refreshed_on_an_undeclared_event_is_e012(run):
+    [message] = run(module("stock", checkout=[asked(refresh_on=["stock.item.gone"])]))
+
+    assert message.id == "live.E012"
+    assert "'stock.item.gone'" in message.msg
+
+
+@pytest.mark.parametrize(
+    "asked_when",
+    [[SetupCheck(field="enabled")], [SetupCheck(field="", truthy=True)], [{"field": "enabled", "truthy": True}], "enabled"],
+)
+def test_a_malformed_asked_when_is_e016(run, asked_when):
+    [message] = run(module("stock", checkout=[asked(asked_when=asked_when)]))
+
+    assert message.id == "live.E016"
+    assert "'catalog'" in message.msg
 
 
 def test_a_checkout_step_is_immutable_like_the_other_hooks():
@@ -115,5 +177,9 @@ def test_each_wrong_checkout_step_is_its_own_error(run):
 
 
 def test_the_testapp_adds_a_step_to_the_charge():
-    """So that test_the_installed_apps_pass (test_checks.py) runs the checkout checks over a real declaration."""
-    assert [type(item) for item in apps.get_app_config("testapp").checkout] == [CheckoutStep]
+    """So that test_the_installed_apps_pass (test_checks.py) runs the checkout checks over a real declaration, one asked
+    by a query of the testapp."""
+    [declared] = apps.get_app_config("testapp").checkout
+
+    assert type(declared) is CheckoutStep
+    assert declared.operation == "testapp.thing.list"
