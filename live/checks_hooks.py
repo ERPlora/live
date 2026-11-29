@@ -12,8 +12,10 @@ The device's notices of a module (``notices``) follow the same rules
 (E006, E009–E013), and their texts are templates on the fields of the rows of their query, which
 says what happened (``id``) and when (``at``) (E018).
 
-The steps a module adds to the charge of Sales (``checkout``) name no query: each is a list item of its dataclass
-(E009) with a permission of the module (E011) and its key (E013), and names the Vue component that paints it (E028).
+The steps a module adds to the charge of Sales (``checkout``) are each a list item of its dataclass (E009) with a
+permission of the module (E011) and its key (E013), and name the Vue component that paints it (E028); one the business
+may not ask for names a query of the module (E010) with its conditions (E016) and its events (E012), and none of
+those without the query (E010).
 """
 
 import re
@@ -101,7 +103,7 @@ def _key_errors(config: Any, hook: str, items: list[Any] | tuple[Any, ...]) -> l
 def _item_problems(config: Any, item: Any, events: frozenset[str]) -> list[tuple[str, str, str]]:
     """``(id, problem, hint)`` of each rule one item of a hook breaks."""
     if isinstance(item, CheckoutStep):
-        return [*_component_problems(item), *_permission_problems(config, item)]
+        return [*_component_problems(item), *_permission_problems(config, item), *_asked_problems(config, item, events)]
     problems = []
     if isinstance(item, Widget):
         problems += _widget_problems(item)
@@ -149,6 +151,18 @@ def _component_problems(step: CheckoutStep) -> list[tuple[str, str, str]]:
             "Name a Vue component of the module's frontend/components/, without .vue: e.g. component='TipStep'.",
         )
     ]
+
+
+def _asked_problems(config: Any, step: CheckoutStep, events: frozenset[str]) -> list[tuple[str, str, str]]:
+    """E010, E012 and E016: the query of the module that says whether the business asks for a step, if any."""
+    hint = f"Name a query (kind='query') of {config.label}'s queries, e.g. operation='{config.label}.settings.get'."
+    if step.operation is None:
+        if step.asked_when or step.refresh_on:
+            return [("live.E010", "has asked_when or refresh_on but no operation to apply them to", hint)]
+        return []
+    problem = _operation_problem(config, step.operation)
+    problems = [("live.E010", problem, hint)] if problem else []
+    return [*problems, *_refresh_problems(step.refresh_on, events), *_configured_when_problems(step.asked_when, "asked_when")]
 
 
 def _operation_problem(config: Any, name: Any) -> str | None:
@@ -302,11 +316,11 @@ def _when_problems(when: Any, fields: frozenset[str]) -> list[tuple[str, str, st
     return problems
 
 
-def _configured_when_problems(configured_when: Any) -> list[tuple[str, str, str]]:
-    """E016: a list of SetupCheck, each on a field with exactly one of truthy and equals."""
-    hint = "e.g. configured_when = [SetupCheck(field='active_products', truthy=True)]; [] = having a row is enough."
+def _configured_when_problems(configured_when: Any, name: str = "configured_when") -> list[tuple[str, str, str]]:
+    """E016: a list of SetupCheck, each on a field with exactly one of truthy and equals (``name``: what it is called)."""
+    hint = f"e.g. {name} = [SetupCheck(field='active_products', truthy=True)]; [] = having a row is enough."
     if not isinstance(configured_when, list | tuple):
-        return [("live.E016", f"has configured_when {configured_when!r}; it must be a list of SetupCheck", hint)]
+        return [("live.E016", f"has {name} {configured_when!r}; it must be a list of SetupCheck", hint)]
     problems = []
     for check in configured_when:
         if not isinstance(check, SetupCheck):

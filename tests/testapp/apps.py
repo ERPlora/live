@@ -54,4 +54,12 @@ class TestAppConfig(LiveAppConfig):
             refresh_on=["testapp.thing.created"],
         )
     ]
-    checkout = [CheckoutStep(key="things", component="ThingsStep", permission="testapp.manage")]
+    checkout = [
+        CheckoutStep(
+            key="things",
+            component="ThingsStep",
+            permission="testapp.manage",
+            operation="testapp.thing.list",
+            refresh_on=["testapp.thing.created"],
+        )
+    ]
