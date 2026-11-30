@@ -6,20 +6,27 @@ one in the person's language under the path of its datum (``SCREEN_NAMES``: ``{"
 "Contacto"}}``), so a list of a hundred rows names each value once. The name is the one the card of a write says
 (``choice_label``): the label the app's models give the value — its field's ``choices``, else the closed list the app
 declares — of the field a ``choices_of`` mark names, else of the datum's own name. A name that only changes the case of
-its code says nothing more and is left out.
+its code says nothing more and is left out. A datum that names a record by its key (``REFERS``: a tax category's
+«restaurant.food») is told the same way, by the name the project reads for it as the person (``Reference``), the one a
+write's card says of it.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from django.utils import translation
 
-from live.assistant.fields import CHOICES_OF, choice_label, choices_of, fitting, is_money
+from live.assistant.fields import CHOICES_OF, REFERS, choice_label, choices_of, fitting, is_money
 from live.assistant.tools import output_schema
 from live.operations import Operation
 
 #: Where a result carries the name of each value its screens name, by the path of its datum.
 SCREEN_NAMES = "screen_names"
+
+#: How the project names the record a datum of a result names (``value``, of the schema ``prop`` that marks it
+#: ``REFERS``), as the person reads it: its name, else ``None`` (it cannot be read, or nobody is at hand).
+Reference = Callable[[Any, dict], Any]
 
 
 def screen_name(op: Operation, datum: str, mark: str | None, value: Any) -> str | None:
@@ -30,11 +37,14 @@ def screen_name(op: Operation, datum: str, mark: str | None, value: Any) -> str 
     return None if label is None else str(label)
 
 
-def screen_names(op: Operation, written: dict, language: str) -> dict[str, dict[str, str]]:
-    """The names, in ``language``, of the values of ``written`` (``op``'s result in JSON) its screens name: by the path
-    of their datum (its names from the top, joined by dots, a list's items under the list's), then by their code."""
+def screen_names(
+    op: Operation, written: dict, language: str, reference: Reference | None = None
+) -> dict[str, dict[str, str]]:
+    """The names, in ``language``, of the values of ``written`` (``op``'s result in JSON) its screens name, and of the
+    records it names by their key when the project reads them (``reference``): by the path of their datum (its names
+    from the top, joined by dots, a list's items under the list's), then by their code."""
     schema = output_schema(op)
-    gathered = _Gathered(op, schema.get("$defs", {}))
+    gathered = _Gathered(op, schema.get("$defs", {}), reference)
     with translation.override(language):
         gathered.take(written, schema, "", None)
     named = {path: {code: name for code, name in names.items() if name is not None} for path, names in gathered.found.items()}
@@ -48,6 +58,7 @@ class _Gathered:
 
     op: Operation
     defs: dict
+    reference: Reference | None = None
     found: dict[str, dict[str, str | None]] = field(default_factory=dict)
 
     def take(self, value: Any, prop: dict, path: str, mark: str | None) -> None:
@@ -63,15 +74,28 @@ class _Gathered:
             items = prop.get("items")
             for item in value:
                 self.take(item, items if isinstance(items, dict) else {}, path, mark)
-        elif _is_code(value, prop):
-            self.name(value, path, mark)
+        else:
+            self.name_one(value, prop, path, mark)
 
-    def name(self, value: Any, path: str, mark: str | None) -> None:
+    def name_one(self, value: Any, prop: dict, path: str, mark: str | None) -> None:
+        """``value``, neither an object nor a list, by its record's name (``reference``) or its screens' name."""
+        if self.reference is not None and _is_record_key(value, prop):
+            self.name(value, path, lambda: self.reference(value, prop))
+        elif _is_code(value, prop):
+            self.name(value, path, lambda: screen_name(self.op, path.rpartition(".")[2], mark, value))
+
+    def name(self, value: Any, path: str, naming: Callable[[], Any]) -> None:
+        """``value`` at ``path`` by the name ``naming`` gives it, asked once per path and code."""
         named = self.found.setdefault(path, {})
         code = str(value)
         if code not in named:
-            name = screen_name(self.op, path.rpartition(".")[2], mark, value)
-            named[code] = name if name is not None and name.casefold() != code.casefold() else None
+            name = naming()
+            named[code] = name if isinstance(name, str) and name.casefold() != code.casefold() else None
+
+
+def _is_record_key(value: Any, prop: dict) -> bool:
+    """Whether ``value`` names a record its schema ``prop`` marks (``REFERS``): a text that is not empty."""
+    return REFERS in prop and isinstance(value, str) and value != ""
 
 
 def _is_code(value: Any, prop: dict) -> bool:

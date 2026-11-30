@@ -7,8 +7,9 @@ the Hub's assistant and the SaaS's panel use the same ones, each with its own to
   (``relevant``, at most ``MAX_TOOLS``), never the whole catalogue; last, the project's own search of the rest, and
   what the model searched for (``searched``) the next round offers (``offered``, ``found``). A tool runs as the person,
   by its own operation (``run_tool``): the same permission, transaction and refusals as the button on the screen. Its
-  result names each value of a closed list it holds as the screens do (``SCREEN_NAMES``, ``screen_name``), beside its
-  code, since the model repeats a code as it reads it.
+  result names each value of a closed list it holds as the screens do (``SCREEN_NAMES``, ``screen_name``), and each
+  record it names by its key as the project reads it (``reference``), beside its code, since the model repeats a code
+  as it reads it.
 - **A write never runs without the person's yes**: its card (``card``) says what it will send, each datum by its name
   in the person's language (the title its schema gives it, else the name its app's models give that field: their
   metadata, no query) and in words (``Words``: a moment, a record, an amount, as the project says them; a value of a
@@ -81,6 +82,7 @@ from live.assistant.reading import (
 )
 from live.assistant.running import (
     NOT_FITTING,
+    ResultWords,
     ToolOutcome,
     error_content,
     invalid_arguments,

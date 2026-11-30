@@ -57,7 +57,7 @@ REPORT = {
 
 def read(**kwargs) -> str:
     report = op("testapp.probe.report", kind="query", output=ReportOut, fn=lambda ctx, data: REPORT)
-    outcome = assistant.run_tool(ctx("testapp.manage"), report, "{}", **kwargs)
+    outcome = assistant.run_tool(ctx("testapp.manage"), report, "{}", words=assistant.ResultWords(**kwargs))
     assert outcome.outcome == "ok"
     return outcome.content
 
