@@ -21,13 +21,17 @@ msgstr ""
 
 #: slugs.py
 #, python-format
-msgid "Use at least %(min)d characters."
-msgstr "Usa al menos %(min)d caracteres."
+msgid "Use at least %(min)d character."
+msgid_plural "Use at least %(min)d characters."
+msgstr[0] "Usa al menos %(min)d carácter."
+msgstr[1] "Usa al menos %(min)d caracteres."
 
 #: slugs.py
 #, python-format
-msgid "Use at most %(max)d characters."
-msgstr "Usa como máximo %(max)d caracteres."
+msgid "Use at most %(max)d character."
+msgid_plural "Use at most %(max)d characters."
+msgstr[0] "Usa como máximo %(max)d carácter."
+msgstr[1] "Usa como máximo %(max)d caracteres."
 
 #: slugs.py
 msgid "The name cannot start with “xn--”."

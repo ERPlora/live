@@ -221,3 +221,13 @@ class TestValidator:
                 hub_slug_validator(slug)
             # Lazy messages: read them while Spanish is active.
             assert caught.value.messages == [message]
+
+    @pytest.mark.parametrize(
+        ("language", "message"), [("en", "Use at least 1 character."), ("es", "Usa al menos 1 carácter.")]
+    )
+    def test_a_minimum_of_one_character_is_said_in_the_singular(self, settings, language, message):
+        settings.LIVE = {**settings.LIVE, "hub_slug_min_length": 1}
+        with translation.override(language):
+            with pytest.raises(ValidationError) as caught:
+                hub_slug_validator("")
+            assert (caught.value.code, caught.value.messages) == ("too_short", [message])

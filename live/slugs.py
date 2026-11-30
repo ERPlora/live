@@ -25,6 +25,7 @@ import re
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext_lazy
 
 from live.errors import LiveMisuse
 
@@ -65,8 +66,8 @@ PUNYCODE = "punycode"
 _MESSAGES = {
     RESERVED: _("This name is reserved."),
     INVALID_FORMAT: _("Use only lowercase letters, digits and hyphens, without a hyphen at the start or the end."),
-    TOO_SHORT: _("Use at least %(min)d characters."),
-    TOO_LONG: _("Use at most %(max)d characters."),
+    TOO_SHORT: ngettext_lazy("Use at least %(min)d character.", "Use at least %(min)d characters.", "min"),
+    TOO_LONG: ngettext_lazy("Use at most %(max)d character.", "Use at most %(max)d characters.", "max"),
     PUNYCODE: _("The name cannot start with “xn--”."),
 }
 
