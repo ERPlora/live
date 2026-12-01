@@ -77,7 +77,7 @@ FIGURES = {
 
 def read(**kwargs) -> dict:
     figures = op("testapp.probe.figures", kind="query", output=FiguresOut, fn=lambda ctx, data: FIGURES)
-    outcome = assistant.run_tool(ctx("testapp.manage"), figures, "{}", **kwargs)
+    outcome = assistant.run_tool(ctx("testapp.manage"), figures, "{}", words=assistant.ResultWords(**kwargs))
     assert outcome.outcome == "ok"
     return json.loads(outcome.content)
 

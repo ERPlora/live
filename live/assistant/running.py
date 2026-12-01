@@ -23,7 +23,7 @@ from live.assistant.fields import (
     is_money,
     label,
 )
-from live.assistant.screen_names import SCREEN_NAMES, screen_names
+from live.assistant.screen_names import SCREEN_NAMES, Reference, screen_names
 from live.assistant.tools import (
     MAX_RESULT_CHARS,
     output_schema,
@@ -99,13 +99,22 @@ def run(ctx: OperationContext, op: Operation, data: dict) -> tuple[ToolOutcome |
 Money = Callable[[int, str | None], str]
 
 
-def run_tool(
-    ctx: OperationContext, op: Operation, arguments: str, *, zone: dt.tzinfo | None = None, money: Money | None = None
-) -> ToolOutcome:
-    """Run ``op`` with the model's ``arguments`` (JSON text) for ``ctx``'s person, by its own operation. Its result
-    tells its moments on ``zone``'s clock, the one of whoever asks, and its amounts as the project writes them
-    (``money``), since the model repeats an hour or an amount as it reads it; without them, as the operation gives
-    them."""
+@dataclass(frozen=True)
+class ResultWords:
+    """How the project says a result to the model, which repeats an hour, an amount or a key as it reads it: its
+    moments on ``zone``'s clock, the one of whoever asks; its amounts as the project writes them (``money``); the name
+    of each record it names by its key, as the project reads it for the person (``reference``). Without one, that part
+    goes as the operation gives it."""
+
+    zone: dt.tzinfo | None = None
+    money: Money | None = None
+    reference: Reference | None = None
+
+
+def run_tool(ctx: OperationContext, op: Operation, arguments: str, *, words: ResultWords | None = None) -> ToolOutcome:
+    """Run ``op`` with the model's ``arguments`` (JSON text) for ``ctx``'s person, by its own operation; its result
+    told as the project says it (``words``) and with the values its screens name by their names in the person's
+    language; without ``words``, as the operation gives it."""
     try:
         data = json.loads(arguments or "{}")
     except ValueError:
@@ -115,33 +124,23 @@ def run_tool(
     failure, result = run(ctx, op, data)
     if failure is not None:
         return failure
-    told = _told_to_the_model(op, result, Telling(zone, money, ctx.language))
+    told = _told_to_the_model(op, result, words or ResultWords(), ctx.language)
     return ToolOutcome("ok", "", within(op, data, told, MAX_RESULT_CHARS))
 
 
-@dataclass(frozen=True)
-class Telling:
-    """How a result is told to the model: its moments on ``zone``'s clock, its amounts as the project writes them
-    (``money``) and the values its screens name by their names in ``language`` (``screen_names``)."""
-
-    zone: dt.tzinfo | None
-    money: Money | None
-    language: str
-
-
-def _told_to_the_model(op: Operation, result: pydantic.BaseModel, telling: Telling) -> str:
+def _told_to_the_model(op: Operation, result: pydantic.BaseModel, words: ResultWords, language: str) -> str:
     """``result`` as ``model_dump_json`` writes it, with every moment that knows its zone told on ``zone``'s clock,
-    every amount in its currency (``_in_currency``) and, under ``SCREEN_NAMES``, the name of each value its screens
-    name."""
+    every amount in its currency (``_in_currency``) and, under ``SCREEN_NAMES``, the name in ``language`` of each value
+    its screens name and of each record it names by its key (``screen_names``)."""
     written = result.model_dump(mode="json")
-    names = screen_names(op, written, telling.language)
-    if telling.zone is None and telling.money is None and not names:
+    names = screen_names(op, written, language, words.reference)
+    if words.zone is None and words.money is None and not names:
         return result.model_dump_json()
-    if telling.zone is not None:
-        written = _told(result.model_dump(), written, telling.zone)
-    if telling.money is not None:
+    if words.zone is not None:
+        written = _told(result.model_dump(), written, words.zone)
+    if words.money is not None:
         schema = output_schema(op)
-        written = _in_currency(written, schema, schema.get("$defs", {}), telling.money, None)
+        written = _in_currency(written, schema, schema.get("$defs", {}), words.money, None)
     if names:
         written = {**written, SCREEN_NAMES: names}
     return pydantic_core.to_json(written).decode()

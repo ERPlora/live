@@ -70,7 +70,7 @@ FIGURES = {
 
 def read(figures: dict = FIGURES, **kwargs) -> dict:
     figures_op = op("testapp.probe.figures", kind="query", output=FiguresOut, fn=lambda ctx, data: figures)
-    outcome = assistant.run_tool(ctx("testapp.manage", language="es"), figures_op, "{}", **kwargs)
+    outcome = assistant.run_tool(ctx("testapp.manage", language="es"), figures_op, "{}", words=assistant.ResultWords(**kwargs))
     assert outcome.outcome == "ok"
     return json.loads(outcome.content)
 
@@ -116,3 +116,86 @@ def test_the_name_of_a_value_is_the_one_its_field_gives_it_or_none():
         assert screen_names.screen_name(figures_op, "status", None, "done") == "status:done@es"
         assert screen_names.screen_name(figures_op, "methods", "sale.method", "card") == "method:card@es"
         assert screen_names.screen_name(figures_op, "note", None, "open") is None
+
+
+# ── A record a datum of the result names by its key ─────────────────────────────────────────────────────────────────
+
+#: A datum that names a record by its key, as a write's card reads it: the model hears the record's name beside it.
+A_CATEGORY = {"refers": {"read": "testapp.category.get", "by": "key", "name": ["name"]}}
+
+#: The records the project names, by their key; any other is one it cannot read (gone, not this person's).
+RECORDS = {"restaurant.food": "Restaurant — food", "product.generic": "Product — generic", "drink": "Drink"}
+
+
+class LineOut(Schema):
+    tax_category_key: str | None = Field(json_schema_extra=A_CATEGORY)
+
+
+class SoldOut(Schema):
+    tax_category_key: str = Field(json_schema_extra=A_CATEGORY)
+    note: str
+    lines: list[LineOut]
+
+
+SOLD = {
+    "tax_category_key": "restaurant.food",
+    "note": "restaurant.food",
+    "lines": [
+        {"tax_category_key": "product.generic"},
+        {"tax_category_key": "restaurant.food"},
+        {"tax_category_key": "product.generic"},
+        {"tax_category_key": None},
+        {"tax_category_key": "gone"},
+        {"tax_category_key": "drink"},
+    ],
+}
+
+
+def sold(sale: dict = SOLD, asked: list | None = None) -> dict:
+    """What the model reads of a read answering ``sale``, the project naming each record its schema marks by
+    ``RECORDS`` (``asked``: each value it was asked to name, with the mark it came with)."""
+
+    def reference(value, prop):
+        if asked is not None:
+            asked.append((value, prop.get("refers")))
+        return RECORDS.get(value)
+
+    sold_op = op("testapp.probe.sold", kind="query", output=SoldOut, fn=lambda ctx, data: sale)
+    words = assistant.ResultWords(reference=reference)
+    outcome = assistant.run_tool(ctx("testapp.manage", language="es"), sold_op, "{}", words=words)
+    assert outcome.outcome == "ok"
+    return json.loads(outcome.content)
+
+
+def test_each_record_a_datum_names_by_its_key_comes_once_with_its_name_under_its_datum():
+    told = sold()
+    assert told[assistant.SCREEN_NAMES] == {
+        "tax_category_key": {"restaurant.food": "Restaurant — food"},
+        "lines.tax_category_key": {"product.generic": "Product — generic", "restaurant.food": "Restaurant — food"},
+    }
+    assert {key: value for key, value in told.items() if key != assistant.SCREEN_NAMES} == SoldOut.model_validate(
+        SOLD
+    ).model_dump(mode="json")
+
+
+def test_each_record_is_read_once_by_its_datum_with_the_mark_its_schema_gives_it():
+    asked: list = []
+    sold(asked=asked)
+    assert asked == [
+        ("restaurant.food", A_CATEGORY["refers"]),
+        ("product.generic", A_CATEGORY["refers"]),
+        ("restaurant.food", A_CATEGORY["refers"]),
+        ("gone", A_CATEGORY["refers"]),
+        ("drink", A_CATEGORY["refers"]),
+    ]
+
+
+def test_a_name_that_only_capitalizes_its_key_is_not_told():
+    told = sold({**SOLD, "tax_category_key": "drink", "lines": []})
+    assert assistant.SCREEN_NAMES not in told
+
+
+def test_without_the_projects_words_for_a_record_the_result_reads_as_its_operation_wrote_it():
+    sold_op = op("testapp.probe.sold", kind="query", output=SoldOut, fn=lambda ctx, data: SOLD)
+    outcome = assistant.run_tool(ctx("testapp.manage", language="es"), sold_op, "{}")
+    assert outcome.content == SoldOut.model_validate(SOLD).model_dump_json()
