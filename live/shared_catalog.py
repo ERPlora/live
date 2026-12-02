@@ -31,6 +31,9 @@ class AbstractApp(models.Model):
     listed = models.BooleanField()
     hub_version = models.CharField(max_length=64)
     registered_at = models.DateTimeField()
+    # The app's YouTube video id by language (its Help.videos). db_default: the SaaS adds the column before the Hub that
+    # writes it, and the running Hub still inserts its apps without it.
+    videos = models.JSONField(default=dict, db_default={})
 
     class Meta:
         abstract = True
