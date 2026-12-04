@@ -233,6 +233,18 @@ def test_a_widget_defaults_to_a_medium_panel_off_by_default():
     assert dict(widget.options) == {}
 
 
+def test_a_widget_takes_no_place_and_its_board_frame_unless_it_declares_otherwise():
+    widget = Widget(key="today", title="Today", kind="kpi", operation="stock.item.count")
+
+    assert (widget.order, widget.framed) == (None, True)
+
+
+def test_a_widget_declares_its_place_on_an_unarranged_board_and_a_component_its_own_card():
+    widget = Widget(key="revenue", title="Revenue", component="RevenuePanel", order=10, framed=False)
+
+    assert (widget.order, widget.framed) == (10, False)
+
+
 def test_a_component_widget_needs_no_kind_nor_operation():
     widget = Widget(key="chart", title="Sales", component="SalesChart")
 

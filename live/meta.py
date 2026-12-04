@@ -126,8 +126,11 @@ class Widget:
     ``params`` (``map``: prop → field of the result; ``options``: literal props), or by ``component``,
     the name of a Vue component of the module's ``frontend/components/`` (without ``.vue``), never
     both. ``verticals`` limit it to hubs of those verticals (empty = all) and ``default`` turns it on
-    for a hub that has not chosen yet; ``size`` is its width on the board; ``refresh_on`` names the
-    events that re-run its operation.
+    for a hub that has not chosen yet; ``order`` places it on a board not arranged yet (``None``:
+    after the placed ones, in the apps' order); ``size`` is its width on the board; ``refresh_on``
+    names the events that re-run its operation. A component sits in the board's frame, its icon and
+    title above it, unless ``framed=False`` leaves it the whole card (a title that names the month,
+    the whole card a link).
     """
 
     key: str
@@ -145,6 +148,8 @@ class Widget:
     map: Mapping[str, str] = field(default_factory=dict)
     options: Mapping[str, Any] = field(default_factory=dict)
     component: str | None = None
+    order: int | None = None
+    framed: bool = True
 
 
 @dataclass(frozen=True)
