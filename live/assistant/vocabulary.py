@@ -422,7 +422,7 @@ _APART_PREFIXES = (
     ("sellem", "sellar"), ("sellei", "sellar"), ("existenci", "exist"), ("exist", "existir"),
     ("produccion", "produccion"), ("production", "produccion"), ("comprob", "comprobar"), ("comprue", "comprobar"),
     ("recordatori", "recordatori"), ("ordenador", "ordenador"), ("confirm", "confirm"), ("abona", "abonar"),
-    ("abone", "abonar"), ("propin", "propina"),
+    ("abone", "abonar"), ("propin", "propina"), ("correct", "correct"),
 )
 #: A noun that is a command at the start of a sentence, followed by these: «ficha la entrada de Ana» clocks in, «abre
 #: la ficha de Ana» is her card; «reserva una mesa» books, «cancela la reserva» names one.

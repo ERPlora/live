@@ -124,6 +124,8 @@ def test_the_words_of_one_thing_name_it_in_either_language(said, english):
         ("confírmalo", "ajustes"), ("confirmation", "settings"), ("confirmed", "setup"),
         # A tip is nothing of one's own: «propina», «propia» and «propio» all cut to «propi».
         ("propina", "propia"), ("propinas", "propios"), ("propina", "propio"),
+        # What is right is no email: «correctamente» and «correo» both cut to «corre».
+        ("correctamente", "correo"), ("correcta", "correos"), ("correcto", "correo"), ("correct", "correo"),
     ],
 )
 def test_words_of_two_things_are_never_one_stem(one, other):
@@ -158,6 +160,7 @@ def test_words_of_two_things_are_never_one_stem(one, other):
         ("recordatorio recordatorios", "recordatori"),
         ("ordenador ordenadores", "ordenador"),
         ("confirma confirmar confirmo confírmalo confirmación confirmada confirm confirmed confirmation", "confirm"),
+        ("correcto correcta correctos correctamente correct correctly", "correct"),
     ],
 )
 def test_the_forms_of_a_word_kept_apart_still_join(words, stem):
@@ -174,6 +177,8 @@ def test_the_forms_of_a_word_kept_apart_still_join(words, stem):
         ("compra", "purchase"), ("compras", "purchases"), ("comprar", "compro"),
         # Setting up keeps naming the settings once confirming leaves them (ERPlora/live#68).
         ("configura", "ajustes"), ("configuración", "settings"), ("configure", "setup"), ("configurar", "setting"),
+        # An email keeps its name once what is right leaves it.
+        ("correo", "correos"),
     ],
 )
 def test_the_words_a_word_kept_apart_was_cut_like_still_name_one_thing(one, other):
