@@ -25,7 +25,7 @@ the Hub's assistant and the SaaS's panel use the same ones, each with its own to
   hour, by the read a schema marks, in its business's currency); ``PlainWords`` reads nothing — amounts in euros with
   two decimals, moments at UTC as Django's formats of the language write them, a record left out.
 - **The person's language** closes each project's instructions (``language_rule``): everything the model writes in it,
-  also what it writes before or between its tools.
+  also what it writes before or between its tools, and its whole answer in its last message, the one that calls no tool.
 """
 
 from live.assistant.cards import (
