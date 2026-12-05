@@ -41,6 +41,8 @@ READ_FROM_OUTSIDE = (
     "is_signed",
     "is_tool",
     "label",
+    "language_name",
+    "language_rule",
     "named",
     "operation_of",
     "output_schema",
