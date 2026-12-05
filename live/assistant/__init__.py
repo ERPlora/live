@@ -24,6 +24,8 @@ the Hub's assistant and the SaaS's panel use the same ones, each with its own to
 - **Words** (``Words``): the project says a moment, a record and an amount its own way (the Hub: at its business's
   hour, by the read a schema marks, in its business's currency); ``PlainWords`` reads nothing — amounts in euros with
   two decimals, moments at UTC as Django's formats of the language write them, a record left out.
+- **The person's language** closes each project's instructions (``language_rule``): everything the model writes in it,
+  also what it writes before or between its tools.
 """
 
 from live.assistant.cards import (
@@ -68,6 +70,10 @@ from live.assistant.fields import (
     resolved,
     sends_amount,
     verbose_name,
+)
+from live.assistant.language import (
+    language_name,
+    language_rule,
 )
 from live.assistant.money import _as_present
 from live.assistant.ranking import (
