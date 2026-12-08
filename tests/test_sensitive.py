@@ -203,9 +203,10 @@ def test_an_input_that_fills_a_marked_field_without_the_permission_is_refused():
         declare()(as_person(), ProductListIn(max_cost=500))
 
     assert info.value.status == 403
+    assert info.value.permission == "stock.view_costs"
     assert info.value.envelope()["error"] == {
         "code": "permission_denied",
-        "message": "Permission “stock.view_costs” is required.",
+        "message": "You don't have permission to do this.",
     }
 
 
@@ -213,7 +214,7 @@ def test_the_refusal_speaks_the_caller_s_language():
     with translation.override("es"), pytest.raises(PermissionDenied) as info:
         declare()(as_person(), ProductListIn(max_cost=500))
 
-    assert info.value.envelope()["error"]["message"] == "Se necesita el permiso «stock.view_costs»."
+    assert info.value.envelope()["error"]["message"] == "No tienes permiso para hacer esto."
 
 
 @pytest.mark.parametrize(
@@ -248,7 +249,7 @@ def test_an_operation_run_by_another_refuses_the_marked_field_before_it_runs():
     with pytest.raises(PermissionDenied) as info:
         declare("stock.assistant.turn", body=turn, output=Done)(as_person(), ProductListIn())
 
-    assert info.value.envelope()["error"]["message"] == "Permission “stock.view_costs” is required."
+    assert info.value.permission == "stock.view_costs"
     assert received == []
 
 
@@ -282,7 +283,7 @@ def test_the_operation_s_own_permission_is_asked_first():
     with pytest.raises(PermissionDenied) as info:
         declare()(OperationContext(scope=SCOPE, actor="ana"), ProductListIn(max_cost=500))
 
-    assert info.value.envelope()["error"]["message"] == "Permission “stock.view” is required."
+    assert info.value.permission == "stock.view"
 
 
 def test_the_assistant_hears_a_refused_filter_as_a_refusal():

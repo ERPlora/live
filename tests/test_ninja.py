@@ -347,7 +347,7 @@ def test_permission_denied_is_403_envelope(client):
     assert response.json() == {
         "error": {
             "code": "permission_denied",
-            "message": "Permission “testapp.view” is required.",
+            "message": "You don't have permission to “See the things”.",
         }
     }
 
@@ -367,10 +367,10 @@ def test_permission_denied_speaks_the_request_language(client, settings):
     assert spanish.json() == {
         "error": {
             "code": "permission_denied",
-            "message": "Se necesita el permiso «testapp.view».",
+            "message": "No tienes permiso para «See the things».",
         }
     }
-    assert english.json()["error"]["message"] == "Permission “testapp.view” is required."
+    assert english.json()["error"]["message"] == "You don't have permission to “See the things”."
 
 
 def test_permission_denied_follows_the_language_cookie(client, settings):
@@ -381,7 +381,7 @@ def test_permission_denied_follows_the_language_cookie(client, settings):
         response = client.get("/api/things", headers=as_user("other.view"))
 
     assert response.status_code == 403
-    assert response.json()["error"]["message"] == "Se necesita el permiso «testapp.view»."
+    assert response.json()["error"]["message"] == "No tienes permiso para «See the things»."
 
 
 def test_http404_is_not_found_envelope(client):

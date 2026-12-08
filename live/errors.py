@@ -61,6 +61,8 @@ class Unauthorized(OperationError):
 class PermissionDenied(OperationError):
     status = 403
     code = "permission_denied"
+    #: The permission refused (``live.permissions.refusal``), for the server's own use: never in the envelope.
+    permission: str | None = None
 
 
 class NotFound(OperationError):

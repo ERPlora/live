@@ -229,8 +229,8 @@ def test_missing_permission_raises_permission_denied():
 @pytest.mark.parametrize(
     ("language", "message"),
     [
-        ("en", "Permission “testapp.manage” is required."),
-        ("es", "Se necesita el permiso «testapp.manage»."),
+        ("en", "You don't have permission to “Add, change and remove things”."),
+        ("es", "No tienes permiso para «Add, change and remove things»."),
     ],
 )
 def test_the_permission_message_is_translated_when_raised(language, message):
