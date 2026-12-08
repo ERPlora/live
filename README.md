@@ -274,6 +274,24 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
   los títulos (`toc` con `slugify_unicode`) e imágenes solo de `docs/img/` de la app, reescritas a
   `image_base`; cualquier otro origen quita la `<img>` y sin `image_base` no queda ninguna.
 
+## Ficheros de una lista y PDF (`live.list_files`, `live.pdf`)
+
+- **`live.list_files`** escribe una lista como la descarga una persona: `csv_file`, `excel_file` y `pdf_file` reciben
+  una `Table` (título, las líneas que el PDF pone bajo el título, las cabeceras, las filas y el `Writing` del
+  proyecto) y devuelven los bytes del fichero. Cada celda va como lo que es: texto, cifra, importe (`Money`, en
+  céntimos de su moneda), día, momento, hora o sí/no. El CSV sale con la marca BOM que Excel necesita y con un
+  apóstrofo delante de lo que una hoja de cálculo ejecutaría como fórmula (`text_cell`); el Excel (XlsxWriter) guarda
+  las cifras como cifras y los días como días, con la cabecera fija; el PDF es una tabla A4 (apaisada a partir de
+  ocho columnas) que repite sus cabeceras en cada página. `file_name` y `sheet_name` dejan un texto como nombre de
+  fichero y de hoja válidos.
+- **Lo que dice en palabras es del proyecto** (`Writing`): las unidades de un importe, cómo se escribe un importe,
+  una cifra y un momento, y el formato de Excel de un importe. El Hub los escribe como CLDR, en la moneda del
+  negocio; el panel pondrá los suyos. Sí y No van traducidos en el catálogo de `live`.
+- **`live.pdf.render_pdf(html, stylesheets=…)`** imprime una página entera con WeasyPrint sin salir a la red: solo
+  acepta imágenes `data:`. Es la única biblioteca de PDF de los dos proyectos para lo que se diseña como página
+  (facturas, informes, listas); el proyecto que imprime instala Pango y HarfBuzz en su imagen, y sin ellos todo lo
+  demás sigue funcionando porque WeasyPrint solo se carga al pedir un PDF.
+
 ## Asistente (`live.assistant`, PLAN §30 y plan 2026-10-30 del asistente del SaaS §2)
 
 Las mecánicas del asistente que no dependen de la pasarela, las mismas en el Hub y en el panel del SaaS:

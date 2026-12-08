@@ -64,6 +64,12 @@ jobs:
       - name: Fetch main
         run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
 
+      # live.pdf prints with WeasyPrint, which loads Pango and HarfBuzz from the system.
+      - name: Install Pango and HarfBuzz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
+
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       # --locked: uv.lock must match pyproject.toml (no separate `uv lock --check`).
       - run: uv sync --locked

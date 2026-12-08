@@ -1,0 +1,20 @@
+<!doctype html>
+{% comment %}
+  A list as a PDF: its title, when it was downloaded and with what filters, then its table, whose headers repeat on
+  every page. Every word and figure comes written in the reader's language from live/list_files.py, which prints it
+  with its stylesheet, live/list_file.css.
+{% endcomment %}
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+</head>
+<body class="{% if landscape %}landscape{% else %}portrait{% endif %}">
+<h1>{{ title }}</h1>
+{% for line in lines %}<p class="meta">{{ line }}</p>{% endfor %}
+<table>
+  <thead><tr>{% for column in columns %}<th{% if column.number %} class="num"{% endif %}>{{ column.text }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in rows %}<tr>{% for cell in row %}<td{% if cell.number %} class="num"{% endif %}>{{ cell.text }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table>
+</body>
+</html>

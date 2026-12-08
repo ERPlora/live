@@ -11,6 +11,8 @@ dependencies = [
     "daphne>=4.2",  # live's runserver command is daphne's
     "markdown>=3.8",  # live.markdown
     "nh3>=0.3",  # sanitises live.markdown's HTML
+    "xlsxwriter>=3.2.9",  # live.list_files: a list as an Excel
+    "weasyprint>=66",  # live.pdf: a page as a PDF (it needs Pango and HarfBuzz from the system)
 ]
 
 [build-system]
@@ -27,6 +29,8 @@ dev = [
     "pytest-asyncio>=1.4",
     "ruff>=0.17.5",
     "complexipy>=9.0.0",
+    "openpyxl>=3.1.5",  # reads back the Excel live.list_files writes
+    "pypdfium2>=5.15.2",  # reads back the text of the PDFs live.pdf prints
 ]
 
 [tool.pytest.ini_options]
