@@ -264,3 +264,13 @@ msgid ""
 msgstr ""
 "Se ha guardado, pero la conexión se ha perdido antes de llegar la respuesta. "
 "Recarga la página en unos segundos para verlo."
+
+#: live/list_files.py
+msgctxt "list file"
+msgid "Yes"
+msgstr "Sí"
+
+#: live/list_files.py
+msgctxt "list file"
+msgid "No"
+msgstr "No"
