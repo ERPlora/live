@@ -192,3 +192,8 @@ def test_a_pdf_puts_a_column_of_figures_and_its_header_to_the_right():
     assert '<th class="num">Líneas</th>' in page
     assert '<th class="num">Total</th>' in page
     assert "<th>Nota</th>" in page
+
+
+def test_a_pdf_leaves_a_column_of_figures_and_words_to_the_left():
+    mixed = Table(title="Stock", lines=[], columns=["Count"], rows=[[3], ["Unknown"]], writing=Plain())
+    assert "<th>Count</th>" in list_files.pdf_page(mixed)
