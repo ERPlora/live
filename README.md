@@ -92,7 +92,8 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   `modulepreload` con nonce; en DEBUG apunta al servidor de Vite. `spa_assets(request, entry=…)` da
   otra entrada del mismo build (p. ej. `frontend/public.ts`, la web pública del SaaS, ronda 16);
   sin `entry`, la de `LIVE["spa"]["entry"]`. `LIVE["spa"]["icons"]` (opcional) declara los iconos de la
-  pestaña y de la pantalla de inicio (`{"rel": "icon" | "apple-touch-icon", "path": <estático>, "sizes"?}`),
+  pestaña y de la pantalla de inicio y el manifiesto web con el que el navegador instala la SPA como app
+  (`{"rel": "icon" | "apple-touch-icon" | "manifest", "path": <estático>, "sizes"?}`),
   enlazados por el almacén de estáticos del proyecto y nunca por URL; sin él, ningún `<link>` (sin icono, el
   navegador pide `/favicon.ico`). `live.csp`: nonce + `strict-dynamic` +
   Trusted Types + `connect-src 'self' ipc: http://ipc.localhost`; DEBUG añade el origen de Vite solo a
