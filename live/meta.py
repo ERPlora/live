@@ -27,8 +27,9 @@ Base runs its query as the person of the request (``base.notice.list``), fills i
 the shell tells each new row once on the device.
 
 A module declares the steps it adds to the charge of Sales too (``CheckoutStep``): the component of its own that
-Sales mounts between the amount and the tenders, without knowing the module, and the query of its own that says
-whether the business asks for it, when it may not.
+Sales mounts between the amount and the tenders, without knowing the module, the query of its own that says
+whether the business asks for it, when it may not, and the one that says what of it goes back with a sale refunded
+whole.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -216,6 +217,10 @@ class CheckoutStep:
     A step the business may not ask for names ``operation``, a query of the module: the step is asked while every
     ``asked_when`` passes on its first row (no conditions: having a row is enough), and ``refresh_on`` names the events
     that may change that. Without ``operation`` it is asked wherever the module is on.
+
+    What the module keeps with a sale that goes back to the customer when the sale is refunded whole (a tip) is said by
+    ``returned``, a query of the module that takes ``sale_id`` and gives, on its first row, ``amount`` in minor units
+    and ``label``: Sales adds it to what its refund window says goes back.
     """
 
     key: str
@@ -224,6 +229,7 @@ class CheckoutStep:
     operation: str | None = None
     asked_when: Sequence[SetupCheck] = ()
     refresh_on: Sequence[str] = ()
+    returned: str | None = None
 
 
 @dataclass(frozen=True)

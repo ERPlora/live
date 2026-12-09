@@ -90,6 +90,27 @@ def test_a_malformed_asked_when_is_e016(run, asked_when):
     assert "'catalog'" in message.msg
 
 
+def test_nothing_of_a_checkout_step_goes_back_with_its_sale_by_default():
+    assert step().returned is None
+
+
+def test_a_checkout_step_that_says_what_goes_back_with_a_query_of_its_module_passes(run):
+    assert run(module("stock", checkout=[step("catalog", component="CatalogStep", returned="stock.item.count")])) == []
+
+
+@pytest.mark.parametrize(
+    "returned",
+    ["sale.sale.list", "stock.item.archive", "stock.nothing.here", "", 3],
+)
+def test_a_checkout_step_that_says_what_goes_back_with_what_is_no_query_of_its_module_is_e010(run, returned):
+    [message] = run(module("stock", checkout=[step("catalog", component="CatalogStep", returned=returned)]))
+
+    assert message.id == "live.E010"
+    assert "'catalog'" in message.msg
+    assert "returned" in message.msg
+    assert repr(returned) in message.msg
+
+
 def test_a_checkout_step_is_immutable_like_the_other_hooks():
     with pytest.raises(dataclasses.FrozenInstanceError):
         step().component = "OtherStep"
