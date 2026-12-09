@@ -15,7 +15,8 @@ says what happened (``id``) and when (``at``) (E018).
 The steps a module adds to the charge of Sales (``checkout``) are each a list item of its dataclass (E009) with a
 permission of the module (E011) and its key (E013), and name the Vue component that paints it (E028); one the business
 may not ask for names a query of the module (E010) with its conditions (E016) and its events (E012), and none of
-those without the query (E010).
+those without the query (E010); what goes back with a sale refunded whole, if anything, is a query of the module too
+(E010).
 """
 
 import re
@@ -103,7 +104,12 @@ def _key_errors(config: Any, hook: str, items: list[Any] | tuple[Any, ...]) -> l
 def _item_problems(config: Any, item: Any, events: frozenset[str]) -> list[tuple[str, str, str]]:
     """``(id, problem, hint)`` of each rule one item of a hook breaks."""
     if isinstance(item, CheckoutStep):
-        return [*_component_problems(item), *_permission_problems(config, item), *_asked_problems(config, item, events)]
+        return [
+            *_component_problems(item),
+            *_permission_problems(config, item),
+            *_asked_problems(config, item, events),
+            *_returned_problems(config, item),
+        ]
     problems = []
     if isinstance(item, Widget):
         problems += _widget_problems(item)
@@ -163,6 +169,17 @@ def _asked_problems(config: Any, step: CheckoutStep, events: frozenset[str]) -> 
     problem = _operation_problem(config, step.operation)
     problems = [("live.E010", problem, hint)] if problem else []
     return [*problems, *_refresh_problems(step.refresh_on, events), *_configured_when_problems(step.asked_when, "asked_when")]
+
+
+def _returned_problems(config: Any, step: CheckoutStep) -> list[tuple[str, str, str]]:
+    """E010: the query of the module that says what goes back with a sale refunded whole, if any."""
+    if step.returned is None:
+        return []
+    problem = _operation_problem(config, step.returned)
+    if problem is None:
+        return []
+    hint = f"Name a query (kind='query') of {config.label}'s queries that takes sale_id, e.g. returned='{config.label}.sale.returned'."
+    return [("live.E010", f"returned: {problem}", hint)]
 
 
 def _operation_problem(config: Any, name: Any) -> str | None:

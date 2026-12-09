@@ -165,7 +165,10 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
   `component` (el componente Vue de `frontend/components/` del módulo que pinta el paso, sin `.vue`), obligatorios, y
   `permission` (quien no lo tiene no ve el paso). Ventas monta los pasos de los módulos encendidos sin saber cuáles son,
   y el componente lee y escribe con las operaciones de su propio módulo. Lo que un paso añade a un cobro se cobra con la
-  venta pero aparte de su total: nunca es precio ni lleva impuestos.
+  venta pero aparte de su total: nunca es precio ni lleva impuestos. Si lo que el módulo guarda con la venta vuelve al
+  cliente cuando la venta se devuelve entera (la propina), `returned` nombra una consulta del módulo que recibe
+  `sale_id` y da en su primera fila `amount` (en unidades menores) y `label`: Ventas lo suma a lo que su ventana de
+  devolución dice que vuelve.
 - **Un módulo o una app de plataforma, para su ayuda**: `help: Help | None`, `None` por defecto. Declararla
   (`help = Help()`) dice que la ayuda de la app está lista; los vídeos son opcionales: `Help(videos={"es":
   "<id>"})` guarda el id del vídeo de presentación de YouTube por código de idioma, y
@@ -195,8 +198,9 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
     caracteres (`hub_template_<vertical>` cabe en 63), es `test` (reservado) o se repite; o
     `verticals` no es una lista;
   - `live.E009`: `setup`, `widgets`, `bell`, `notices` o `checkout` no es una lista (o tupla) de su dataclass;
-  - `live.E010`: el `operation` de un paso, panel, contador o aviso no es una consulta (`kind="query"`)
-    declarada del propio módulo (su prefijo es el `label`); un panel por `component` puede no tenerlo;
+  - `live.E010`: el `operation` de un paso, panel, contador o aviso, o el `returned` de un paso del cobro, no es una
+    consulta (`kind="query"`) declarada del propio módulo (su prefijo es el `label`); un panel por `component` puede no
+    tenerlo;
   - `live.E011`: su `permission` no es uno de los `permissions` del módulo (`None` = sin permiso);
   - `live.E012`: su `refresh_on` no es una lista, o nombra un evento que ningún `events.py` declara
     en `ALL` (`declared_events()`);
