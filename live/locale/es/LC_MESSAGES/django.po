@@ -65,10 +65,14 @@ msgstr "No encontrado."
 msgid "Method not allowed"
 msgstr "Método no permitido."
 
-#: operations.py
+#: permissions.py
+msgid "You don't have permission to do this."
+msgstr "No tienes permiso para hacer esto."
+
+#: permissions.py
 #, python-format
-msgid "Permission “%(permission)s” is required."
-msgstr "Se necesita el permiso «%(permission)s»."
+msgid "You don't have permission to “%(action)s”."
+msgstr "No tienes permiso para «%(action)s»."
 
 #: ninja.py
 msgid "Check the highlighted details."

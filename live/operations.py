@@ -47,13 +47,13 @@ import pydantic
 from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, Error, connections, transaction
 from django.utils.module_loading import import_string
-from django.utils.translation import gettext
 from ninja import Schema
 
 from live import sensitive
 from live.context import OperationContext, Scope
 from live.database_cut import COMMITTING, CONNECTING, RUNNING, DatabaseCut, command_ended, command_started, is_cut
-from live.errors import LiveMisuse, PermissionDenied
+from live.errors import LiveMisuse
+from live.permissions import refusal
 
 Kind = Literal["query", "command"]
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
@@ -227,8 +227,8 @@ class Operation:
         lacks (``live.sensitive``)."""
         missing = self.permission if not ctx.has(self.permission) else sensitive.unpermitted(ctx, data)
         if missing is not None:
-            # Translated now, in the caller's language (the request's, or the live stream's).
-            raise PermissionDenied(gettext("Permission “%(permission)s” is required.") % {"permission": missing})
+            # Worded now, in the caller's language (the request's, or the live stream's).
+            raise refusal(missing)
 
     def _answer(self, ctx: OperationContext, result: Any) -> Schema:
         """The validated output, as ``ctx`` may see it: each field marked with a permission it lacks, null."""
