@@ -1,7 +1,7 @@
 """What a turn asks (asked): the things it names, the actions it asks for and whether it asks to know."""
 
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 from live.assistant.asking import describes
@@ -43,6 +43,7 @@ from live.assistant.vocabulary import (
     _INTERROGATIVE,
     _NAMING,
     _NOTES,
+    _OFF_THE_WEB,
     _OUTFLOW,
     _PHRASE_NAMES,
     _PHRASES,
@@ -189,32 +190,48 @@ def _without_yes(sentences: list[list[str]]) -> list[list[str]]:
     return [words for words in sentences if words not in yes]
 
 
-def _split_naming(sentences: list[list[str]]) -> set[tuple[str, str]]:
-    """The naming phrases (``_NAMING``) of ``sentences`` said with words between their verb and the name («pon al
-    dispositivo el nombre»; its pronouns too: «cámbiale a la tablet el nombre»), each with its verb as said; never a
-    name the verb does not put (``puts_name``: «con el nombre», «cambia el precio del café muestra el nombre del
-    cliente», «cámbiale al café el precio ni el nombre»), nor one after another command starts
+def _said_apart(sentences: list[list[str]]) -> set[tuple[str, str]]:
+    """The phrases of ``VERBS`` said with words between their verb and the rest, each with its verb as said (its
+    pronouns too): a name put («pon al dispositivo el nombre», «cámbiale a la tablet el nombre»: ``_NAMING``), never one
+    the verb does not put (``puts_name``: «con el nombre», «cambia el precio del café muestra el nombre del cliente»,
+    «cámbiale al café el precio ni el nombre»), and a thing taken off the web («quita el menú del día de la web»,
+    «quítalo de internet»: ``_OFF_THE_WEB``; ERPlora/live#221); none after another command starts
     (``_starts_command``: «cambia el precio y dime el nombre del cliente», ERPlora/live#57) or after a verb that says
-    what is not to be done (``_unasked``: «ponle otro precio sin cambiarle el nombre», ERPlora/live#60), which puts no
-    name either («sin ponerle al menú el nombre»)."""
-    found: set[tuple[str, str]] = set()
-    for words in sentences:
-        for at, word in enumerate(words):
-            head = word if word in _NAMING else _unclitic(word)
-            if head not in _NAMING or _unasked(words, at) or _foretold(words, at):
-                continue
-            end = next(
-                (later for later in range(at + 1, len(words)) if _starts_command(words, later) or _unasked(words, later)),
-                len(words),
-            )
-            for rest in _NAMING[head]:
-                size = len(rest)
-                if any(
-                    tuple(words[later : later + size]) == rest and puts_name(words, at, later)
-                    for later in range(at + 2, end - size + 1)
-                ):
-                    found.add((word, " ".join((head, *rest))))
-    return found
+    what is not to be done (``_unasked``: «ponle otro precio sin cambiarle el nombre», ERPlora/live#60), which asks
+    nothing either («sin ponerle al menú el nombre»)."""
+    return {
+        phrase
+        for words in sentences
+        for at in range(len(words))
+        for table, fits in _APART
+        for phrase in _apart_phrases(words, at, table, fits)
+    }
+
+
+#: The phrases that may be said apart, each with what says whether its rest, said later, is that of the verb before.
+_APART = ((_NAMING, puts_name), (_OFF_THE_WEB, lambda words, at, later: True))
+
+
+def _apart_phrases(
+    words: list[str], at: int, table: dict[str, tuple[tuple[str, ...], ...]], fits: Callable[[list[str], int, int], bool]
+) -> set[tuple[str, str]]:
+    """The phrases of ``table`` whose verb is ``words[at]`` and whose rest ``fits`` later in its command."""
+    word = words[at]
+    head = word if word in table else _unclitic(word)
+    if head not in table or _unasked(words, at) or _foretold(words, at):
+        return set()
+    end = next(
+        (later for later in range(at + 1, len(words)) if _starts_command(words, later) or _unasked(words, later)),
+        len(words),
+    )
+    return {
+        (word, " ".join((head, *rest)))
+        for rest in table[head]
+        if any(
+            tuple(words[later : later + len(rest)]) == rest and fits(words, at, later)
+            for later in range(at + 1, end - len(rest) + 1)
+        )
+    }
 
 
 def asked(texts: Iterable[str], synonyms: Iterable[Iterable[str]] = ()) -> Asked:  # noqa: C901, PLR0912, PLR0915
@@ -261,7 +278,7 @@ def asked(texts: Iterable[str], synonyms: Iterable[Iterable[str]] = ()) -> Asked
         joined = [f" {' '.join(words)} " for words in heard]
         found = {phrase for phrase in _PHRASES if any(f" {phrase} " in one for one in joined)}
         verbal = {word for phrase in found for word in phrase.split()}
-        for said_as, phrase in _split_naming(sentences):
+        for said_as, phrase in _said_apart(sentences):
             found.add(phrase)
             verbal |= {said_as, *phrase.split()}
         said = {verb for verb, forms in VERBS.items() if not found.isdisjoint(forms)}
