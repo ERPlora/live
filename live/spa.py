@@ -12,7 +12,7 @@ is not the SPA asks :func:`spa_assets` for another entry of the same build), ``m
 DEBUG), ``palettes`` and ``palette_default`` (the ``data-ep-palette`` palettes of the UI's theme),
 ``title`` (optional), ``user_scalable`` (optional, default ``False``: the page does not zoom, as a
 point of sale wants; ``True`` lets it zoom, as a web panel must for WCAG 1.4.4), ``icons`` (optional: the
-tab's and the home screen's icons, static files of the project, :func:`spa_icons`).
+tab's and the home screen's icons and the web app manifest, static files of the project, :func:`spa_icons`).
 """
 
 from __future__ import annotations
@@ -43,8 +43,9 @@ BASE_NON_SPA_PREFIXES = ("api", "internal", "admin", "static", "healthz", "ready
 PALETTE_COOKIE = "ep_palette"
 #: Element id of the SDK's config JSON; ``extra_json`` may not reuse it.
 SPA_CONFIG_ID = "spa-config"
-#: The relations an icon of ``LIVE["spa"]["icons"]`` may have: the tab's and the home screen's (iOS).
-ICON_RELS = ("icon", "apple-touch-icon")
+#: The relations an icon of ``LIVE["spa"]["icons"]`` may have: the tab's, the home screen's (iOS) and the web app
+#: manifest, from which a browser installs the SPA as an app with its own name and icons.
+ICON_RELS = ("icon", "apple-touch-icon", "manifest")
 
 _JSON_SCRIPT_ESCAPES = {ord(">"): "\\u003E", ord("<"): "\\u003C", ord("&"): "\\u0026"}
 

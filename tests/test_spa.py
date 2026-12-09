@@ -484,6 +484,15 @@ class TestIcons:
         assert '<link rel="apple-touch-icon" href="/static/base/icons/apple-touch-icon.png">' in html
         assert html.index('rel="icon"') < html.index("</head>")
 
+    def test_the_web_app_manifest_is_linked_like_an_icon(self, client, manifest_path, settings):
+        # The browser installs the SPA as an app from it (Chrome on Android, Safari's «Add to Home Screen»).
+        with_icons(settings, [{"rel": "manifest", "path": "base/manifest.webmanifest"}])
+
+        html = client.get("/spa/").content.decode()
+
+        assert '<link rel="manifest" href="/static/base/manifest.webmanifest">' in html
+        assert html.index('rel="manifest"') < html.index("</head>")
+
     def test_an_icon_follows_static_url(self, client, manifest_path, settings):
         settings.STATIC_URL = "/assets/"
         with_icons(settings, [{"rel": "icon", "path": "base/icons/favicon.ico"}])
