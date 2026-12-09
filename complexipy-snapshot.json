@@ -32,10 +32,6 @@
         "complexity": 16
       },
       {
-        "name": "_split_naming",
-        "complexity": 19
-      },
-      {
         "name": "asked",
         "complexity": 70
       }

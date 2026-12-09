@@ -13,6 +13,12 @@ _DEREGISTERS = tuple(
                                                                       "las")),
     )
 )
+#: Taking a thing off the web or the internet unpublishes it and the thing stays, as «quita el vino de la cesta» does
+#: not delete the wine (ERPlora/live#221).
+_TAKEN_OFF_THE_WEB = (
+    *(f"{verb} de {web}" for verb in ("quita", "quitar", "retira", "retirar") for web in ("la web", "internet")),
+    *(f"take off {web}" for web in ("the web", "the internet", "internet")),
+)
 #: What a person says (Spanish or English) → the action of the operations that does it: the last part of an
 #: operation's name or one of its words (``bulk_create``, ``set_image``). A phrase counts when its words come in a row,
 #: and its words then ask for no other action and name nothing (``_PHRASE_NAMES`` aside): «get rid of» is no ``get``,
@@ -90,6 +96,8 @@ VERBS = {
                  "activate", "reactivate", "turn on", "switch on"),
     "deactivate": ("desactiva", "desactivar", "desactivo", "apaga", "apagar", "deshabilita", "deshabilitar",
                    "deactivate", "turn off", "switch off"),
+    "publish": ("publica", "publicar", "publish"),
+    "unpublish": ("despublica", "despublicar", "unpublish", *_TAKEN_OFF_THE_WEB),
     "approve": ("aprueba", "aprobar", "apruebo", "approve"),
     "reject": ("rechaza", "rechazar", "rechazo", "reject"),
     # «Pide» and «pedir» are left out: at a table they are what a customer orders («pide la cuenta»).
@@ -126,6 +134,12 @@ for _phrase in VERBS["rename"]:
     _head, *_rest = _phrase.split()
     if len(_rest) == 2 and _rest[0] in {"el", "the", "its"}:
         _NAMING[_head] = (*_NAMING.get(_head, ()), tuple(_rest))
+#: The phrases that take a thing off the web, by their verb and where from: said with the thing in between («quita el
+#: menú del día de la web», «take the kids' menu off the internet»), they count as said in a row.
+_OFF_THE_WEB: dict[str, tuple[tuple[str, ...], ...]] = {}
+for _phrase in _TAKEN_OFF_THE_WEB:
+    _head, *_rest = _phrase.split()
+    _OFF_THE_WEB[_head] = (*_OFF_THE_WEB.get(_head, ()), tuple(_rest))
 #: The words before a name that make it what a thing is found by, not the name put on it («con el nombre»).
 _FOUND_BY = frozenset({"con", "por", "de", "del", "bajo", "with", "by", "of", "under"})
 #: The articles that open a verb's own object, right after it or after what it is done to («cambia el precio…»,
@@ -157,9 +171,9 @@ _OTHER_CLAUSE = frozenset({"si", "que", "porque", "pero", "cuando"})
 #: The words after which a verb says what someone will do, not what is asked («I'll approve it», «we will open»).
 _FUTURE = frozenset({"ll", "will"})
 #: The words of ``VERBS`` that also name a thing or say what it is («the empty check», «la venta suelta», «drop the hold
-#: on table 6», «the new release»): they ask for their action only where a command starts (``describes``;
-#: ERPlora/live#67).
-_LEADING = frozenset({"empty", "clear", "hold", "release", "vacia", "suelta"})
+#: on table 6», «the new release», «la página pública»): they ask for their action only where a command starts
+#: (``describes``; ERPlora/live#67).
+_LEADING = frozenset({"empty", "clear", "hold", "release", "vacia", "suelta", "publica"})
 #: The words after which a thing is named for what another is («para las próximas ventas», «for the new sales»): to the
 #: end of their sentence, it is not what a command switches (ERPlora/live#50).
 _FOR_WHAT = frozenset({"para", "for"})
