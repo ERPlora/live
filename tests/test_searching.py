@@ -157,6 +157,7 @@ class TestCalledToolsStay:
         called = ["table.table.list", "customer.customer.create"]
         got = offered("hello", searched=[self.TASK], called=[*called, *[called[1]] * 5], places=8)
         assert set(called) <= set(got)
+        assert offered("hello", searched=[self.TASK], called=[*called, called[0]], places=8) == got
 
     def test_what_is_always_at_hand_takes_no_place_of_the_called_ones(self):
         got = offered(self.SAID, searched=[self.TASK], called=[self.CALLED, *ALWAYS], places=3)
