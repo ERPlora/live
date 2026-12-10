@@ -1,7 +1,8 @@
 """Server-Sent Events frames and the subscription list of ``/api/live``.
 
 One stream per browser tab. The SDK declares its subscriptions when it opens the stream, as
-``?s=<base64url JSON [{id, op, params}]>``; if they change it closes and reopens the stream. The
+``?s=<base64url JSON [{id, op, params}]>``, and changes them while it stays open with a POST of
+``{token, add, remove}`` (:func:`parse_change`), ``token`` being the one ``hello`` gave. The
 server answers with ``hello``, then ``result``/``error`` frames per subscription id, a
 ``heartbeat`` every :data:`HEARTBEAT_EVERY` seconds and ``bye`` before closing.
 """
@@ -31,7 +32,13 @@ HEARTBEAT_EVERY = 15.0
 #: Reconnection delay the browser is told to use (``retry:`` line), in milliseconds.
 RETRY_MS = 3000
 
+#: Largest change a POST may carry: it travels as one Postgres notification, whose payload stays under 8000 bytes.
+MAX_CHANGE_BYTES = 7000
+STREAM_CHANNEL_PREFIX = "livestream_"
+
 _SUBSCRIPTION_KEYS = frozenset({"id", "op", "params"})
+_CHANGE_KEYS = frozenset({"token", "add", "remove"})
+_TOKEN = re.compile(r"[0-9a-f]{32}")
 _BASE64URL = re.compile(r"[A-Za-z0-9_-]*={0,2}")
 _LINE_BREAK = re.compile(r"[\r\n]")
 
@@ -66,6 +73,10 @@ def frame(
     return ("\n".join(lines) + "\n\n").encode("utf-8")
 
 
+#: The frame that ends a stream from the server side (the client opens it again).
+BYE_FRAME = frame(BYE)
+
+
 def parse_subscriptions(s: str, *, max_subs: int = MAX_SUBS) -> list[dict[str, Any]]:
     """Decode the ``s`` query parameter into ``[{"id": str, "op": str, "params": dict}, …]``.
 
@@ -87,6 +98,43 @@ def parse_subscriptions(s: str, *, max_subs: int = MAX_SUBS) -> list[dict[str, A
         seen.add(item["id"])
         parsed.append({"id": item["id"], "op": item["op"], "params": item["params"]})
     return parsed
+
+
+def parse_change(body: bytes | str) -> dict[str, Any]:
+    """Decode a change of an open stream's subscriptions: ``{"token", "add": [{id, op, params}], "remove": [id]}``.
+
+    ``token`` is the one the stream's ``hello`` gave. Raises ``ValueError`` with ``"invalid_change"`` for anything
+    malformed (a repeated id among those added included) and ``"change_too_large"`` past :data:`MAX_CHANGE_BYTES`, what
+    one notification carries to the process that holds the stream.
+    """
+    try:
+        change = json.loads(body)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError("invalid_change") from exc
+    if not _is_change(change) or len({item["id"] for item in change["add"]}) != len(change["add"]):
+        raise ValueError("invalid_change")
+    parsed = {"token": change["token"], "add": change["add"], "remove": change["remove"]}
+    if len(json.dumps(parsed, separators=(",", ":")).encode()) > MAX_CHANGE_BYTES:
+        raise ValueError("change_too_large")
+    return parsed
+
+
+def stream_channel(token: str) -> str:
+    """The channel the changes of the stream that gave ``token`` travel on, to whichever process holds it."""
+    return f"{STREAM_CHANNEL_PREFIX}{token}"
+
+
+def _is_change(change: Any) -> bool:
+    return (
+        isinstance(change, dict)
+        and change.keys() == _CHANGE_KEYS
+        and isinstance(change["token"], str)
+        and _TOKEN.fullmatch(change["token"]) is not None
+        and isinstance(change["add"], list)
+        and all(_is_subscription(item) for item in change["add"])
+        and isinstance(change["remove"], list)
+        and all(isinstance(sub_id, str) and sub_id for sub_id in change["remove"])
+    )
 
 
 def _decode(s: str) -> Any:

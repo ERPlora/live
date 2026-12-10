@@ -1,60 +1,50 @@
 """Runs live queries for the streams of ``/api/live`` and queues their frames.
 
-When a stream opens, every subscription runs once. After an event, the subscriptions it affects
-(``live.py``) run again, bursts grouped by a debounce, **as the stream's user**: the context is
-refreshed (permissions re-read) before every run. A ``result`` frame is queued only when the
-serialised result changed (``blake2b`` hash), with a ``rev`` that grows per subscription.
+When a stream opens, every subscription runs once; one added while it stays open (``live.stream_changes``) runs
+alone. After an event, the subscriptions it affects (``live.py``) run again, bursts grouped by a debounce, **as the
+stream's user**. Each of these passes is one batch (``live.batch``): the stream's context is re-read (permissions
+included) once for all its subscriptions, which run on one database connection, released when the batch ends.
 
-Operations run in a small thread pool (``max_workers`` per process) because the ORM is
-synchronous; at most one run per scope at a time, different scopes in parallel. Each thread run
-ends with ``close_old_connections()``, so threads never keep a database connection past its age. A passing error
-(``OperationError.retry_after``: a hub busy for a moment) is its scope's: the pass waits once, outside the scope's turn,
-and goes on from that subscription, up to three more times; only then do the subscriptions still unanswered get its
-error frame. However many subscriptions wait, a pass waits at most three times ``MAX_RETRY_AFTER``.
-A cut of the database (``live.database_cut``) is one more passing error, whether an operation or the re-read of the
-context met it. A worker thread inherits no active language, so each run activates the stream's
-(``ctx.language``): the operation's texts and the messages of its error frames reach the client
-in it. Nor does it inherit the request's context vars: a builder with ``enter(ctx)`` gets each run
-(its refresh included) inside the context manager it returns (the Hub: ``use_hub`` of the stream's
-hub); one that cannot be entered (``Unauthorized``) ends the stream with ``bye``.
+Batches run in a small thread pool (``max_workers`` per process) because the ORM is synchronous; at most one batch per
+scope at a time, different scopes in parallel. A passing error (``OperationError.retry_after``: a hub busy for a
+moment) is its scope's: the pass waits once, outside the scope's turn, and goes on from that subscription, up to three
+more times; only then do the subscriptions still unanswered get its error frame. However many subscriptions wait, a
+pass waits at most three times ``MAX_RETRY_AFTER``. A cut of the database (``live.database_cut``) is one more passing
+error, whether an operation or the re-read of the context met it.
 
 An event of ``settings.LIVE["session_events"]`` (``live.live_registry.session_events``) may have ended the session
 the stream was opened with, and no query has to declare it: the stream re-reads its context once (the builder's
-``refresh``, in the same thread, language and ``enter`` as a run) and ends with ``bye`` if it raises
+``refresh``, in the same thread, language and ``enter`` as a batch) and ends with ``bye`` if it raises
 ``Unauthorized``; its queries do not re-run for it. A burst is still one pass, and when the same pass re-runs a
-query, that run's refresh is the re-read.
+query, that batch's refresh is the re-read.
 """
 
 import asyncio
-import json
 import logging
+import secrets
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from functools import partial
-from hashlib import blake2b
 from typing import Any
 
 from django.db import close_old_connections
-from django.utils.translation import gettext, override
+from django.utils.translation import override
 from ninja import Schema
 
+from live import batch
 from live.context import OperationContext, Scope, get_builder
-from live.database_cut import DatabaseCut, is_cut
-from live.errors import AppInactive, OperationError, PermissionDenied, Unauthorized
+from live.errors import OperationError, Unauthorized
 from live.live_registry import live_registry, session_events
-from live.sse import BYE, ERROR, MAX_RESULT_BYTES, RESULT, frame
+from live.sse import BYE_FRAME, stream_channel
 
 logger = logging.getLogger(__name__)
 
 #: Frames a stream may hold for a slow client; past it the stream is closed with ``bye``.
 QUEUE_MAX = 256
-#: The frame that ends a stream from the server side (the client reconnects).
-BYE_FRAME = frame(BYE)
-#: What ``Executor._in_thread`` gives when, once the scope was free, the stream was closed or its subscription gone.
+#: What ``Executor._in_thread`` gives when, once the scope was free, the stream was closed or its subscriptions gone.
 _SKIPPED = object()
 #: How many more times a pass tries again after a passing error (``OperationError.retry_after``), each after its wait,
 #: before the subscriptions still unanswered get its error frame.
@@ -63,17 +53,8 @@ PASSING_ERROR_RETRIES = 3
 MAX_RETRY_AFTER = 5
 
 
-def _still_subscribed(stream: Stream, sub: Subscription) -> bool:
-    return stream.subs.get(sub.id) is sub
-
-
-@dataclass(frozen=True)
-class _Passing:
-    """A run that failed with a passing error: try again after ``retry_after`` seconds, or send ``failure``'s ``error``."""
-
-    retry_after: float
-    error: dict
-    failure: OperationError
+def _any_subscribed(stream: Stream, subs: list[Subscription]) -> bool:
+    return any(batch.still_subscribed(stream, sub) for sub in subs)
 
 
 @dataclass(eq=False)
@@ -95,15 +76,25 @@ class Stream:
 
     def __init__(self, ctx: OperationContext, *, maxsize: int | None = None) -> None:
         self.id = uuid.uuid7().hex
+        #: What its client changes its subscriptions with (``hello`` gives it): a secret, unlike the id in the logs.
+        self.token = secrets.token_hex(16)
         self.ctx = ctx
         self.scope: Scope = ctx.scope
         self.subs: dict[str, Subscription] = {}
+        #: The last revision of each subscription removed: one added back goes on from it, so a client that keeps an
+        #: optimistic change until a newer revision never waits for one that went back.
+        self.revs: dict[str, int] = {}
         self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=QUEUE_MAX if maxsize is None else maxsize)
         self.closed = False
 
     @property
     def channel(self) -> str:
         return self.scope.channel
+
+    @property
+    def own_channel(self) -> str:
+        """The channel its changes come on, from whichever process their request reached."""
+        return stream_channel(self.token)
 
     def put(self, item: bytes) -> None:
         """Queue a frame; a ``bye`` or an overflow closes the stream."""
@@ -167,8 +158,13 @@ class Executor:
         self._tasks: set[asyncio.Task] = set()
 
     async def run_all(self, stream: Stream) -> None:
-        """Run every subscription of the stream once (initial results, safety re-run, resync)."""
+        """Run every subscription of the stream once (initial results, safety re-run)."""
         await self._run_subs(stream, list(stream.subs.values()))
+
+    def run_added(self, stream: Stream, subs: list[Subscription]) -> None:
+        """Run the subscriptions just added to an open stream, and only them, as one batch."""
+        if subs and not stream.closed:
+            self._spawn(self._run_subs(stream, subs))
 
     async def on_events(self, stream: Stream, names: Iterable[str]) -> None:
         """Schedule the subscriptions affected by ``names`` (and a re-read of the context after a session event); a
@@ -224,45 +220,43 @@ class Executor:
             # one re-read alone.
             await self._reread(stream)
 
-    async def _run_subs(self, stream: Stream, subs: list[Subscription]) -> bool:  # noqa: C901
-        """Run ``subs`` in order and queue their frames; whether any of them ran (and so re-read the stream's context).
+    async def _run_subs(self, stream: Stream, subs: list[Subscription]) -> bool:
+        """Run ``subs`` as one batch and queue their frames; whether the batch ran (and so re-read the stream's context).
 
-        A passing error is its scope's (its hub busy for a moment): the pass stops at that subscription, waits once,
-        outside the scope's turn, and goes on from it, up to :data:`PASSING_ERROR_RETRIES` more times; then every
-        subscription still unanswered gets that error frame. However many subscriptions wait, a pass waits at most
-        ``PASSING_ERROR_RETRIES`` × :data:`MAX_RETRY_AFTER`."""
+        A passing error is its scope's (its hub busy for a moment): the batch stops at that subscription, waits once,
+        outside the scope's turn, and goes on from it in a new batch, up to :data:`PASSING_ERROR_RETRIES` more times;
+        then every subscription still unanswered gets that error frame. However many subscriptions wait, a pass waits
+        at most ``PASSING_ERROR_RETRIES`` × :data:`MAX_RETRY_AFTER`."""
         ran = False
         waiting = list(subs)
         answered_before = {sub.id: sub.answers for sub in waiting}
+        handoff = batch.Handoff(self._get_loop(), partial(self._deliver, stream))
         for retries_left in range(PASSING_ERROR_RETRIES, -1, -1):
-            passing = None
-            for index, sub in enumerate(waiting):
-                if stream.closed:
-                    return ran
-                if stream.subs.get(sub.id) is not sub:
-                    continue
-                data = await self._in_thread(stream, partial(_still_subscribed, stream, sub), self._run_one, stream, sub)
-                if data is _SKIPPED:
-                    continue
-                ran = True
-                if isinstance(data, _Passing):
-                    passing, waiting = data, waiting[index:]
-                    break
-                self._deliver(stream, sub, data)
-            if passing is None:
+            wanted = partial(_any_subscribed, stream, waiting)
+            stopped = await self._in_thread(stream, wanted, batch.run, stream, waiting, handoff.post)
+            # Whatever the thread handed over and the loop has not delivered yet, before deciding anything on it.
+            handoff.deliver()
+            if stopped is _SKIPPED:
                 return ran
+            ran = True
+            if stopped is None:
+                return ran
+            passing, waiting = stopped
             if not retries_left:
-                delivered = False
-                for sub in waiting:
-                    # Not one gone, nor one another pass (an event's) answered while this one waited: it is newer.
-                    if stream.subs.get(sub.id) is sub and sub.answers == answered_before[sub.id]:
-                        self._deliver(stream, sub, self._error(sub, passing.error))
-                        delivered = True
-                if delivered:
-                    passing.failure.reached_client()
+                self._give_up(stream, waiting, answered_before, passing)
                 return ran
             await self.sleep(min(passing.retry_after, MAX_RETRY_AFTER))
         return ran
+
+    def _give_up(self, stream: Stream, waiting: list[Subscription], answered_before: dict, passing: batch.Passing) -> None:
+        delivered = False
+        for sub in waiting:
+            # Not one gone, nor one another pass (an event's) answered while this one waited: it is newer.
+            if stream.subs.get(sub.id) is sub and sub.answers == answered_before[sub.id]:
+                self._deliver(stream, sub, batch.error(sub, passing.error))
+                delivered = True
+        if delivered:
+            passing.failure.reached_client()
 
     @staticmethod
     def _deliver(stream: Stream, sub: Subscription, data: bytes | None) -> None:
@@ -302,18 +296,6 @@ class Executor:
         future.add_done_callback(lambda _future: self._release(stream.scope, gate))
         return await asyncio.shield(future)
 
-    def _run_one(self, stream: Stream, sub: Subscription) -> bytes | None:
-        """Run one subscription in a worker thread; the frame to queue, or ``None`` if unchanged.
-
-        Everything runs in the stream's language: the operation and the frame (a lazy message is
-        only translated when the frame is serialised).
-        """
-        try:
-            with override(stream.ctx.language):
-                return self._run_in_language(stream, sub)
-        finally:
-            close_old_connections()
-
     def _reread_one(self, stream: Stream) -> bytes | None:
         """Re-read the stream's context in a worker thread, as a run does before its query: ``bye`` if the stream may
         no longer run (its session ended), else ``None``. A failure is logged and keeps the stream: the next run
@@ -321,7 +303,7 @@ class Executor:
         try:
             with override(stream.ctx.language):
                 builder = get_builder()
-                with _entered(builder, stream.ctx):
+                with batch.entered(builder, stream.ctx):
                     builder.refresh(stream.ctx)
         except Unauthorized:
             return BYE_FRAME
@@ -336,57 +318,6 @@ class Executor:
         finally:
             close_old_connections()
         return None
-
-    def _run_in_language(self, stream: Stream, sub: Subscription) -> bytes | None:  # noqa: PLR0911
-        try:
-            builder = get_builder()
-            with _entered(builder, stream.ctx):
-                ctx = builder.refresh(stream.ctx)
-                data = sub.op(ctx, sub.params).model_dump(mode="json")
-        except Unauthorized:
-            return BYE_FRAME
-        except (PermissionDenied, AppInactive) as exc:
-            sub.dropped = True
-            exc.reached_client()
-            return self._error(sub, exc.envelope()["error"])
-        except OperationError as exc:
-            if exc.retry_after is not None:
-                return _Passing(exc.retry_after, exc.envelope()["error"], exc)
-            exc.reached_client()
-            return self._error(sub, exc.envelope()["error"])
-        except Exception as exc:
-            if is_cut(exc):
-                # No operation to say so: the context is re-read before it runs.
-                cut = DatabaseCut(repeatable=True)
-                return _Passing(cut.retry_after, cut.envelope()["error"], cut)
-            logger.exception("Live query %s failed (stream %s, subscription %s).", sub.op.name, stream.id, sub.id)
-            message = gettext(
-                "This information could not be loaded. Try again in a few seconds, and tell an administrator if it"
-                " keeps happening."
-            )
-            return self._error(sub, {"code": "internal_error", "message": message})
-        body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
-        digest = blake2b(body, digest_size=16).hexdigest()
-        if digest == sub.last_hash:
-            return None
-        sub.last_hash = digest
-        if len(body) > MAX_RESULT_BYTES:
-            logger.warning(
-                "Live query %s answered %d bytes, over the limit of %d (stream %s, subscription %s).",
-                sub.op.name, len(body), MAX_RESULT_BYTES, stream.id, sub.id,
-            )
-            return frame(ERROR, {"id": sub.id, "error": {
-                "code": "result_too_large",
-                "message": gettext("There is too much to show at once. Narrow it down with a search or a filter."),
-            }})
-        sub.rev += 1
-        return frame(RESULT, {"id": sub.id, "data": data, "rev": sub.rev})
-
-    @staticmethod
-    def _error(sub: Subscription, error: dict) -> bytes:
-        # After an error the client shows it; the next result must be sent even if it is the old one.
-        sub.last_hash = None
-        return frame(ERROR, {"id": sub.id, "error": error})
 
     def _release(self, scope: Scope, gate: _Gate) -> None:
         gate.lock.release()
@@ -410,15 +341,6 @@ class Executor:
         if self._pool is None:
             self._pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="live-query")
         return self._pool
-
-
-def _entered(builder, ctx: OperationContext) -> AbstractContextManager:
-    """The context the project's builder enters for a run of ``ctx`` (``ContextBuilder.enter``), if it has one.
-
-    The worker thread starts without the request's context vars, so a project whose operations need one (the Hub:
-    ``use_hub`` of the stream's hub) enters it here, before the refresh and the run."""
-    enter = getattr(builder, "enter", None)
-    return nullcontext() if enter is None else enter(ctx)
 
 
 executor = Executor()

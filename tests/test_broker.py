@@ -1,4 +1,5 @@
-"""Broker and Listener: one LISTEN connection per process, refcounted channels, resync.
+"""Broker and Listener: one LISTEN connection per process, refcounted channels, the changes of a stream on its own
+channel, and every stream ended when the connection comes back.
 
 Real Postgres: ``pg_listening_channels()`` is per session, so the LISTEN state is checked through
 ``Listener.listened`` plus what the server delivers, and the single connection through
@@ -6,6 +7,7 @@ Real Postgres: ``pg_listening_channels()`` is per session, so the LISTEN state i
 """
 
 import asyncio
+import json
 
 import psycopg
 import pytest
@@ -13,11 +15,11 @@ from live import broker as broker_module
 from live.broker import APPLICATION_NAME, Broker, control_conninfo
 from live.context import OperationContext, Scope
 from live.errors import LiveMisuse
-from live.executor import Executor, Stream, Subscription
+from live.executor import BYE_FRAME, Executor, Stream, Subscription
 from live.operations import registry
 from psycopg.conninfo import conninfo_to_dict
 
-from tests.live_helpers import create_thing, eventually, next_queued
+from tests.live_helpers import create_thing, eventually, next_queued, parse_frame
 from tests.testapp import queries as _testapp_queries  # noqa: F401  (registers testapp operations)
 from tests.testapp.live_context import LiveTestContextBuilder
 from tests.testapp.schemas import ThingListIn
@@ -31,12 +33,16 @@ class RecordingExecutor:
     def __init__(self):
         self.events: list[tuple[str, set[str]]] = []
         self.runs: list[str] = []
+        self.added: list[tuple[str, list[str]]] = []
 
     async def on_events(self, stream, names):
         self.events.append((stream.id, set(names)))
 
     async def run_all(self, stream):
         self.runs.append(stream.id)
+
+    def run_added(self, stream, subs):
+        self.added.append((stream.id, [sub.id for sub in subs]))
 
 
 def make_stream(key="a", actor="ana"):
@@ -143,11 +149,11 @@ async def test_first_stream_of_a_scope_listens_and_last_unlistens(make_broker, p
     first, second = make_stream("a"), make_stream("a")
 
     await broker.register(first)
-    assert broker.listener.channels == {"live_host_a": 1}
-    assert broker.listener.listened == {"live_host_a"}
+    assert broker.listener.channels == {"live_host_a": 1, first.own_channel: 1}
+    assert broker.listener.listened == {"live_host_a", first.own_channel}
 
     await broker.register(second)
-    assert broker.listener.channels == {"live_host_a": 2}
+    assert broker.listener.channels == {"live_host_a": 2, first.own_channel: 1, second.own_channel: 1}
     assert broker.channel_count() == 1
     assert broker.streams_for("live_host_a") == [first, second]
     assert len(await listener_pids(pg)) == 1
@@ -160,7 +166,7 @@ async def test_first_stream_of_a_scope_listens_and_last_unlistens(make_broker, p
 
     broker.unregister(first)
     await broker.listener.wait_synced()
-    assert broker.listener.listened == {"live_host_a"}
+    assert broker.listener.listened == {"live_host_a", second.own_channel}
 
     broker.unregister(second)
     await broker.listener.wait_synced()
@@ -182,9 +188,11 @@ async def test_fifty_streams_share_one_listen_connection(make_broker, pg):
 
     await asyncio.gather(*(broker.register(stream) for stream in streams))
 
+    scopes = {f"live_host_shop{i}": 10 for i in range(5)}
+    own = {stream.own_channel: 1 for stream in streams}
     assert broker.channel_count() == 5
-    assert broker.listener.channels == {f"live_host_shop{i}": 10 for i in range(5)}
-    assert broker.listener.listened == {f"live_host_shop{i}" for i in range(5)}
+    assert broker.listener.channels == scopes | own
+    assert broker.listener.listened == set(scopes) | set(own)
     assert len(await listener_pids(pg)) == 1
     assert broker.listener.connections == 1
 
@@ -199,7 +207,7 @@ async def test_unregister_is_idempotent(make_broker):
     broker.unregister(first)
     broker.unregister(first)
 
-    assert broker.listener.channels == {"live_host_a": 1}
+    assert broker.listener.channels == {"live_host_a": 1, second.own_channel: 1}
     assert broker.streams_for("live_host_a") == [second]
 
 
@@ -258,23 +266,79 @@ async def test_notify_on_channel_dispatches_to_its_streams_only(make_broker, pg,
         executor.shutdown()
 
 
-# Resync and reconnection
+# A change of a stream, on its own channel
+
+
+def a_change(stream, add=(), remove=()):
+    return json.dumps({"token": stream.token, "add": list(add), "remove": list(remove)})
+
+
+LISTING = {"id": "l1", "op": "testapp.thing.list", "params": {"limit": 1}}
 
 
 @pytestmark_db
-async def test_resync_all_runs_every_stream(make_broker):
+async def test_a_change_on_a_streams_own_channel_reaches_that_stream_only(make_broker, pg):
+    broker = make_broker()
+    first, second = make_stream("a"), make_stream("a")
+    for stream in (first, second):
+        await broker.register(stream)
+
+    await notify(pg, first.own_channel, a_change(first, add=[LISTING]))
+
+    await eventually(lambda: broker.executor.added)
+    assert broker.executor.added == [(first.id, ["l1"])]
+    assert set(first.subs) == {"l1"}
+    assert second.subs == {}
+    assert broker.executor.events == []
+
+
+@pytestmark_db
+async def test_changes_of_a_stream_are_applied_in_the_order_they_were_sent(make_broker, pg):
+    broker = make_broker()
+    stream = make_stream("a")
+    await broker.register(stream)
+
+    await notify(pg, stream.own_channel, a_change(stream, add=[LISTING]))
+    await notify(pg, stream.own_channel, a_change(stream, remove=["l1"]))
+
+    await eventually(lambda: len(broker.executor.added) == 2)
+    assert broker.executor.added == [(stream.id, ["l1"]), (stream.id, [])]
+    assert stream.subs == {}
+
+
+@pytestmark_db
+async def test_a_change_the_stream_cannot_read_ends_it(make_broker, pg):
+    broker = make_broker()
+    stream, other = make_stream("a"), make_stream("a")
+    await broker.register(stream)
+
+    await notify(pg, stream.own_channel, a_change(other, add=[LISTING]))
+
+    await eventually(lambda: stream.closed)
+    assert await next_queued(stream.queue) == parse_frame(BYE_FRAME)
+    assert stream.subs == {}
+
+
+# Reconnection: every stream ends, and its client opens it again with everything
+
+
+@pytestmark_db
+async def test_end_all_ends_every_stream_with_bye(make_broker):
     broker = make_broker()
     streams = [make_stream("a"), make_stream("a"), make_stream("b")]
     for stream in streams:
         await broker.register(stream)
 
-    await broker.resync_all()
+    broker.end_all()
 
-    assert sorted(broker.executor.runs) == sorted(stream.id for stream in streams)
+    assert all(stream.closed for stream in streams)
+    for stream in streams:
+        assert await next_queued(stream.queue) == parse_frame(BYE_FRAME)
+    assert broker.executor.runs == []
 
 
 @pytestmark_db
-async def test_reconnect_triggers_resync_all(make_broker):
+async def test_a_reconnection_ends_every_stream(make_broker):
     attempts = []
 
     async def flaky_connect():
@@ -288,24 +352,22 @@ async def test_reconnect_triggers_resync_all(make_broker):
 
     await broker.register(stream)
 
-    await eventually(lambda: broker.executor.runs)
-    assert broker.executor.runs == [stream.id]
+    await eventually(lambda: stream.closed)
     assert len(attempts) == 2
-    assert broker.listener.listened == {"live_host_a"}
+    assert broker.listener.listened == {"live_host_a", stream.own_channel}
 
 
 @pytestmark_db
-async def test_a_lost_connection_reconnects_listens_again_and_resyncs(make_broker, pg):
+async def test_a_lost_connection_reconnects_listens_again_and_ends_every_stream(make_broker, pg):
     broker = make_broker()
     stream = make_stream("a")
     await broker.register(stream)
     (old_pid,) = await listener_pids(pg)
-    assert broker.executor.runs == []
+    assert not stream.closed
 
     await pg.execute("SELECT pg_terminate_backend(%s)", [old_pid])
 
-    await eventually(lambda: broker.executor.runs)
-    assert broker.executor.runs == [stream.id]
+    await eventually(lambda: stream.closed)
     await broker.listener.wait_synced()
     pids = await eventually(lambda: listener_pids(pg))
     assert len(pids) == 1 and pids[0] != old_pid
@@ -317,7 +379,7 @@ async def test_a_lost_connection_reconnects_listens_again_and_resyncs(make_broke
 
 
 @pytestmark_db
-async def test_a_slow_first_connection_does_not_block_streams_and_resyncs_them(make_broker, monkeypatch):
+async def test_a_slow_first_connection_does_not_block_streams_and_ends_them(make_broker, monkeypatch):
     monkeypatch.setattr(broker_module, "LISTEN_WAIT", 0.05)
 
     async def slow_connect():
@@ -332,9 +394,9 @@ async def test_a_slow_first_connection_does_not_block_streams_and_resyncs_them(m
     await broker.register(stream)
     assert loop.time() - started < 0.25
 
-    await eventually(lambda: broker.executor.runs)
-    assert broker.executor.runs == [stream.id]
-    assert broker.listener.listened == {"live_host_a"}
+    await eventually(lambda: stream.closed)
+    assert broker.executor.runs == []
+    assert broker.listener.listened == {"live_host_a", stream.own_channel}
 
 
 @pytestmark_db

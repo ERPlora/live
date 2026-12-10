@@ -6,9 +6,13 @@ Commands notify their scope's channel after the COMMIT, on the control database
 stream of that scope is open and UNLISTENs when the last one goes. It is not a Django connection:
 it lives in the event loop for the life of the process, outside the ORM and any pool.
 
+Each stream also LISTENs on a channel of its own while it is open (``Stream.own_channel``): the changes of its
+subscriptions come on it (``live.stream_changes``), whichever process the client's request reached.
+
 The Listener starts with the first stream, inside the running event loop (daphne's). If the
-connection is lost it reconnects with a growing backoff and asks the broker to re-run every
-stream (``resync_all``): notifications sent while it was away are lost, results are not.
+connection is lost it reconnects with a growing backoff and asks the broker to end every stream
+(``end_all``): notifications sent while it was away are lost, a change of a stream's subscriptions
+among them, and each client opens its stream again with everything it follows, which brings every result.
 """
 
 import asyncio
@@ -27,6 +31,7 @@ from psycopg import pq, sql
 from psycopg.conninfo import make_conninfo
 
 from live import executor as executor_module
+from live import stream_changes
 from live.errors import LiveMisuse
 from live.executor import Stream
 from live.live_registry import ALL_EVENTS
@@ -92,7 +97,7 @@ class Listener:
         self._wake: asyncio.Event | None = None
         self._synced: asyncio.Condition | None = None
         self._connected = False
-        self._resync_needed = False
+        self._end_needed = False
         self._background: set[asyncio.Task] = set()
 
     @property
@@ -114,18 +119,23 @@ class Listener:
         if self._wake is not None:
             self._wake.set()
 
-    async def wait_listening(self, channel: str, timeout: float | None = None) -> bool:
-        """Wait until ``channel`` is LISTENed; on timeout, re-run every stream once connected."""
-        if channel in self.listened or self._synced is None:
-            return channel in self.listened
+    async def wait_listening(self, *channels: str, timeout: float | None = None) -> bool:
+        """Wait until every one of ``channels`` is LISTENed; on timeout, end every stream once connected."""
+        if self._synced is None or self._heard(channels):
+            return self._heard(channels)
         try:
             async with asyncio.timeout(LISTEN_WAIT if timeout is None else timeout):
                 async with self._synced:
-                    await self._synced.wait_for(lambda: channel in self.listened or channel not in self.channels)
+                    await self._synced.wait_for(
+                        lambda: all(channel in self.listened or channel not in self.channels for channel in channels)
+                    )
         except TimeoutError:
-            logger.warning("Live listener is not listening on %s yet; the stream starts without it.", channel)
-            self._resync_needed = True
-        return channel in self.listened
+            logger.warning("Live listener is not listening on %s yet; the stream starts without it.", ", ".join(channels))
+            self._end_needed = True
+        return self._heard(channels)
+
+    def _heard(self, channels: tuple[str, ...]) -> bool:
+        return all(channel in self.listened for channel in channels)
 
     async def wait_synced(self, timeout: float = 5.0) -> None:
         """Wait until the LISTENed channels are exactly the wanted ones (tests, shutdown)."""
@@ -177,9 +187,9 @@ class Listener:
             try:
                 self.listened = set()
                 await self._sync(conn)
-                if lost or self._resync_needed:
-                    self._resync_needed = False
-                    self._spawn(self.broker.resync_all())
+                if lost or self._end_needed:
+                    self._end_needed = False
+                    self.broker.end_all()
                 delay = self._backoff_min
                 await self._serve(conn)
             except Exception as exc:
@@ -252,6 +262,8 @@ class Broker:
     def __init__(self, *, executor=None, connect: Connect | None = None, backoff: tuple[float, float] = (0.5, 10.0)) -> None:
         self._executor = executor
         self._streams: dict[str, dict[str, Stream]] = {}
+        #: Each open stream by its own channel, the one its changes come on.
+        self._own: dict[str, Stream] = {}
         self.listener = Listener(self, connect=connect, backoff=backoff)
 
     @property
@@ -259,10 +271,13 @@ class Broker:
         return self._executor or executor_module.executor
 
     async def register(self, stream: Stream) -> None:
-        """Add a stream and wait until its channel is LISTENed (so no COMMIT after it is missed)."""
+        """Add a stream and wait until its channels are LISTENed (so no COMMIT, nor any change of its subscriptions,
+        after it is missed)."""
         self._streams.setdefault(stream.channel, {})[stream.id] = stream
+        self._own[stream.own_channel] = stream
         self.listener.listen(stream.channel)
-        await self.listener.wait_listening(stream.channel)
+        self.listener.listen(stream.own_channel)
+        await self.listener.wait_listening(stream.channel, stream.own_channel)
 
     def unregister(self, stream: Stream) -> None:
         streams = self._streams.get(stream.channel)
@@ -270,10 +285,18 @@ class Broker:
             return
         if not streams:
             del self._streams[stream.channel]
+        self._own.pop(stream.own_channel, None)
         self.listener.unlisten(stream.channel)
+        self.listener.unlisten(stream.own_channel)
 
     async def dispatch(self, channel: str, payload: str) -> None:
-        """A notification arrived: hand its event names to every stream of the channel."""
+        """A notification arrived: a change of the stream whose own channel it is, or event names for every stream of
+        the scope's channel."""
+        own = self._own.get(channel)
+        if own is not None:
+            # Before any await: the changes of one stream are applied in the order they were sent.
+            self.executor.run_added(own, stream_changes.apply(own, payload))
+            return
         streams = self.streams_for(channel)
         if not streams:
             return
@@ -281,13 +304,12 @@ class Broker:
         for stream in streams:
             await self.executor.on_events(stream, names)
 
-    async def resync_all(self) -> None:
-        """Re-run every stream of the process (after the LISTEN connection came back)."""
-        streams = [stream for streams in self._streams.values() for stream in streams.values()]
-        results = await asyncio.gather(*(self.executor.run_all(stream) for stream in streams), return_exceptions=True)
-        for stream, result in zip(streams, results, strict=True):
-            if isinstance(result, Exception):
-                logger.error("Live resync of stream %s failed.", stream.id, exc_info=result)
+    def end_all(self) -> None:
+        """End every stream of the process with ``bye`` (the LISTEN connection came back, or was late): what it missed
+        meanwhile, each client gets by opening its stream again with everything it follows."""
+        for streams in list(self._streams.values()):
+            for stream in list(streams.values()):
+                stream.close()
 
     def streams_for(self, channel: str) -> list[Stream]:
         return list(self._streams.get(channel, {}).values())
@@ -302,6 +324,7 @@ class Broker:
         """Stop listening and forget every stream (tests: each test has its own event loop)."""
         await self.stop()
         self._streams.clear()
+        self._own.clear()
         self.listener.channels.clear()
 
 

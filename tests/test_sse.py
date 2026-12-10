@@ -170,3 +170,53 @@ def test_parse_accepts_base64url_without_padding(extra):
     assert "=" not in unpadded
 
     assert sse.parse_subscriptions(unpadded) == subs
+
+
+# A change of the subscriptions of an open stream: POST /api/live
+
+TOKEN = "0123456789abcdef0123456789abcdef"
+ITEM = {"id": "a1", "op": "app.thing.list", "params": {"limit": 5}}
+
+
+def change(**fields) -> bytes:
+    return json.dumps({"token": TOKEN, "add": [], "remove": [], **fields}).encode()
+
+
+class TestParseChange:
+    def test_a_change_adds_and_removes_by_id(self):
+        assert sse.parse_change(change(add=[ITEM], remove=["old"])) == {"token": TOKEN, "add": [ITEM], "remove": ["old"]}
+
+    def test_a_text_payload_is_read_as_well(self):
+        assert sse.parse_change(change(remove=["old"]).decode())["remove"] == ["old"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            b"not json",
+            b"[]",
+            json.dumps({"token": TOKEN, "add": []}).encode(),
+            change(extra=1),
+            change(token="short"),
+            change(token=TOKEN.upper()),
+            change(add=[{**ITEM, "extra": 1}]),
+            change(add=[{**ITEM, "id": ""}]),
+            change(add=[ITEM, ITEM]),
+            change(add=ITEM),
+            change(remove=[""]),
+            change(remove=[1]),
+            change(remove="old"),
+        ],
+    )
+    def test_anything_else_is_an_invalid_change(self, body):
+        with pytest.raises(ValueError, match="^invalid_change$"):
+            sse.parse_change(body)
+
+    def test_a_change_past_what_a_notification_carries_is_too_large(self):
+        big = [{"id": f"s{n}", "op": "app.thing.list", "params": {"search": "x" * 200}} for n in range(40)]
+
+        with pytest.raises(ValueError, match="^change_too_large$"):
+            sse.parse_change(change(add=big))
+
+
+def test_a_streams_changes_have_a_channel_of_their_own():
+    assert sse.stream_channel(TOKEN) == f"livestream_{TOKEN}"

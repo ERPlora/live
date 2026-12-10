@@ -57,6 +57,11 @@ def notify(scope: Scope, names: Sequence[str]) -> None:
     payload = json.dumps({"events": sorted(set(names))}, separators=(",", ":"))
     if len(payload.encode()) > MAX_NOTIFY_BYTES:
         payload = ALL_EVENTS_PAYLOAD
+    notify_channel(channel_for(scope), payload)
+
+
+def notify_channel(channel: str, payload: str) -> None:
+    """``pg_notify(channel, payload)`` on the control database, where every process holds its one ``LISTEN``."""
     # The only place of the package that picks a connection by alias: every process holds its
     # single LISTEN on the control database, so notifications always go there, whatever database
     # the command wrote to (in the Hub, the hub's own database).
@@ -65,8 +70,8 @@ def notify(scope: Scope, names: Sequence[str]) -> None:
     if connection.in_atomic_block:
         logger.warning(
             "Notifying %s inside a transaction on %r: it is delivered only when that transaction commits.",
-            scope.channel,
+            channel,
             alias,
         )
     with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_notify(%s, %s)", [channel_for(scope), payload])
+        cursor.execute("SELECT pg_notify(%s, %s)", [channel, payload])
