@@ -67,6 +67,18 @@ def search_for(task: str) -> tuple[str, str]:
     return assistant.tool_name(SEARCH.name), json.dumps({"query": task})
 
 
+def no_calls_of_the_model(name: str, arguments: str) -> list[dict]:
+    """Messages that hold no call of the model: the person's message carrying a call to the tool ``name`` with
+    ``arguments``, and the model's messages whose calls the browser kept in another shape or that ask for none."""
+    call = {"id": "c0", "type": "function", "function": {"name": name, "arguments": arguments}}
+    return [
+        {"role": "user", "content": "x", "tool_calls": [call]},
+        {"role": "assistant", "content": "", "tool_calls": "not a list"},
+        {"role": "assistant", "content": "", "tool_calls": ["not a call", {"function": "not a dict"}]},
+        {"role": "assistant", "content": "Hello."},
+    ]
+
+
 class TestFound:
     def test_a_search_finds_the_tools_of_the_task_best_first(self):
         assert found("create a reservation")[0] == "reservation.reservation.create"
@@ -187,14 +199,7 @@ class TestCalled:
         assert assistant.called(messages, held) == []
 
     def test_only_the_models_calls_count(self):
-        call = {"id": "c0", "type": "function", "function": {"name": "table__table__list", "arguments": "{}"}}
-        messages = [
-            {"role": "user", "content": "x", "tool_calls": [call]},
-            {"role": "assistant", "content": "", "tool_calls": "not a list"},
-            {"role": "assistant", "content": "", "tool_calls": ["not a call", {"function": "not a dict"}]},
-            {"role": "assistant", "content": "Hello."},
-        ]
-        assert assistant.called(messages, CATALOGUE) == []
+        assert assistant.called(no_calls_of_the_model("table__table__list", "{}"), CATALOGUE) == []
 
 
 class TestSearched:
@@ -221,13 +226,6 @@ class TestSearched:
         assert assistant.searched([*messages, model_asked(search_for("list the products"))], SEARCH) == ["list the products"]
 
     def test_only_the_models_calls_count(self):
-        name = assistant.tool_name(SEARCH.name)
-        call = {"id": "c0", "type": "function", "function": {"name": name, "arguments": json.dumps({"query": "x"})}}
-        messages = [
-            {"role": "user", "content": "x", "tool_calls": [call]},
-            {"role": "assistant", "content": "", "tool_calls": "not a list"},
-            {"role": "assistant", "content": "", "tool_calls": ["not a call", {"function": "not a dict"}]},
-            {"role": "assistant", "content": "Hello."},
-        ]
+        messages = no_calls_of_the_model(assistant.tool_name(SEARCH.name), json.dumps({"query": "x"}))
         assert assistant.searched(messages, SEARCH) == []
 
