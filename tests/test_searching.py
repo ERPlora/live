@@ -1,6 +1,7 @@
-"""The search of the tools a turn did not offer (``live.assistant.found``, ``offered`` and ``searched``): a turn offers
-only the tools its words name best, so the project gives its model a search of the rest, last in every turn; the model
-searches for the task it lacks a tool for, and the next round of the same request offers what it found.
+"""The search of the tools a turn did not offer (``live.assistant.found``, ``offered``, ``searched`` and ``called``): a
+turn offers only the tools its words name best, so the project gives its model a search of the rest, last in every turn;
+the model searches for the task it lacks a tool for, and the next round of the same request offers what it found beside
+the tools the model has already called.
 
 The Hub's assistant and the panel of erplora.com use the same search, each with its own search tool and its own words.
 """
@@ -45,10 +46,9 @@ def found(query: str, language: str = "en", **ranking) -> list[str]:
     return names(assistant.found(CATALOGUE, query, language, **ranking))
 
 
-def offered(*said: str, searched=(), places: int = 5, language: str = "en") -> list[str]:
-    search = assistant.ToolSearch(SEARCH, places)
-    tools = assistant.offered(CATALOGUE, list(said), language, search=search, searched=searched, always=ALWAYS)
-    return names(tools)
+def offered(*said: str, searched=(), called=(), places: int = 5, language: str = "en", tools=CATALOGUE) -> list[str]:
+    search = assistant.ToolSearch(SEARCH, places, called=called)
+    return names(assistant.offered(tools, list(said), language, search=search, searched=searched, always=ALWAYS))
 
 
 def model_asked(*calls: tuple[str, str]) -> dict:
@@ -65,6 +65,18 @@ def model_asked(*calls: tuple[str, str]) -> dict:
 
 def search_for(task: str) -> tuple[str, str]:
     return assistant.tool_name(SEARCH.name), json.dumps({"query": task})
+
+
+def no_calls_of_the_model(name: str, arguments: str) -> list[dict]:
+    """Messages that hold no call of the model: the person's message carrying a call to the tool ``name`` with
+    ``arguments``, and the model's messages whose calls the browser kept in another shape or that ask for none."""
+    call = {"id": "c0", "type": "function", "function": {"name": name, "arguments": arguments}}
+    return [
+        {"role": "user", "content": "x", "tool_calls": [call]},
+        {"role": "assistant", "content": "", "tool_calls": "not a list"},
+        {"role": "assistant", "content": "", "tool_calls": ["not a call", {"function": "not a dict"}]},
+        {"role": "assistant", "content": "Hello."},
+    ]
 
 
 class TestFound:
@@ -111,6 +123,85 @@ class TestOffered:
         assert got.count("reservation.reservation.create") == 1
 
 
+class TestCalledToolsStay:
+    """The model asked for a change and, refused for a name it does not know, searched for that name's list: the change
+    it has to ask for again was pushed out by what the search found, and it went on with other tools."""
+
+    SAID = "create a reservation"
+    CALLED = "reservation.reservation.create"
+    TASK = "list the products"
+
+    def test_a_search_keeps_the_tool_the_model_had_called(self):
+        assert self.CALLED in offered(self.SAID)
+        assert self.CALLED not in offered(self.SAID, searched=[self.TASK])  # positive control: the search pushes it out
+        got = offered(self.SAID, searched=[self.TASK], called=[self.CALLED])
+        assert self.CALLED in got
+        assert found(self.TASK, always=ALWAYS)[0] in got
+        assert got[0] == ALWAYS[0]
+        assert got[-1] == SEARCH.name
+
+    def test_what_stays_takes_no_place_more(self):
+        every = [name for name in CATALOGUE if name not in ALWAYS]
+        for called in (every[:1], every[:3], every):
+            assert len(offered(self.SAID, searched=[self.TASK], called=called)) == 5 + 1
+
+    def test_without_a_search_the_words_alone_say_what_is_offered(self):
+        assert self.CALLED not in offered(self.TASK)
+        assert offered(self.TASK, called=[self.CALLED]) == offered(self.TASK)
+
+    def test_calling_a_tool_already_offered_changes_nothing_of_what_is_offered(self):
+        """The tools travel first in each call to the model, so another order would cost reading them all again."""
+        before = offered(self.SAID, searched=[self.TASK], called=[self.CALLED], places=8)
+        for name in before[:-1]:
+            assert offered(self.SAID, searched=[self.TASK], called=[self.CALLED, name], places=8) == before, name
+            assert offered(self.SAID, searched=[self.TASK], called=[name, self.CALLED], places=8) == before, name
+
+    def test_the_called_ones_take_half_the_places_at_most_the_latest_first(self):
+        """However many tools a long request used, what the model has just searched for is offered."""
+        searched = found(self.TASK, always=ALWAYS)
+        called = [name for name in CATALOGUE if name not in (*ALWAYS, *searched)][:6]
+        assert len(called) == 6
+        got = offered("hello", searched=[self.TASK], called=called, places=6)
+        assert [name for name in called if name in got] == called[-3:]
+        assert [name for name in got if name in searched] == searched[:2]
+
+    def test_a_tool_called_twice_takes_one_place(self):
+        called = ["table.table.list", "customer.customer.create"]
+        got = offered("hello", searched=[self.TASK], called=[*called, *[called[1]] * 5], places=8)
+        assert set(called) <= set(got)
+        assert offered("hello", searched=[self.TASK], called=[*called, called[0]], places=8) == got
+
+    def test_what_is_always_at_hand_takes_no_place_of_the_called_ones(self):
+        got = offered(self.SAID, searched=[self.TASK], called=[self.CALLED, *ALWAYS], places=3)
+        assert self.CALLED in got
+
+    def test_a_tool_the_person_no_longer_holds_does_not_come_back(self):
+        held = {name: op for name, op in CATALOGUE.items() if name != self.CALLED}
+        assert self.CALLED not in offered(self.SAID, searched=[self.TASK], called=[self.CALLED], tools=held)
+
+
+class TestCalled:
+    def test_it_reads_the_tools_the_model_called_in_order(self):
+        messages = [
+            {"role": "user", "content": "Put Ana at table 4"},
+            model_asked(("customer__customer__list", "{}"), ("table__table__list", "{}")),
+            {"role": "tool", "tool_call_id": "c0", "content": "{}"},
+            model_asked(("reservation__reservation__create", '{"name": "Ana"}')),
+        ]
+        assert assistant.called(messages, CATALOGUE) == [
+            "customer.customer.list", "table.table.list", "reservation.reservation.create",
+        ]
+
+    def test_only_the_tools_the_person_holds_count(self):
+        """The search is none of them, nor is a tool the model made up or one they may not use any more."""
+        held = {name: op for name, op in CATALOGUE.items() if name != "table.table.list"}
+        messages = [model_asked(search_for("list the tables"), ("made__up__tool", "{}"), ("table__table__list", "{}"))]
+        assert assistant.called(messages, held) == []
+
+    def test_only_the_models_calls_count(self):
+        assert assistant.called(no_calls_of_the_model("table__table__list", "{}"), CATALOGUE) == []
+
+
 class TestSearched:
     def test_it_reads_the_tasks_the_model_searched_for_in_order(self):
         messages = [
@@ -135,13 +226,6 @@ class TestSearched:
         assert assistant.searched([*messages, model_asked(search_for("list the products"))], SEARCH) == ["list the products"]
 
     def test_only_the_models_calls_count(self):
-        name = assistant.tool_name(SEARCH.name)
-        call = {"id": "c0", "type": "function", "function": {"name": name, "arguments": json.dumps({"query": "x"})}}
-        messages = [
-            {"role": "user", "content": "x", "tool_calls": [call]},
-            {"role": "assistant", "content": "", "tool_calls": "not a list"},
-            {"role": "assistant", "content": "", "tool_calls": ["not a call", {"function": "not a dict"}]},
-            {"role": "assistant", "content": "Hello."},
-        ]
+        messages = no_calls_of_the_model(assistant.tool_name(SEARCH.name), json.dumps({"query": "x"}))
         assert assistant.searched(messages, SEARCH) == []
 
