@@ -223,6 +223,10 @@ msgid "Live"
 msgstr "Tiempo real"
 
 #: models.py
+msgid "custom data"
+msgstr "datos personalizados"
+
+#: models.py
 msgid "outbox event"
 msgstr "evento de la bandeja de salida"
 

@@ -66,6 +66,10 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   que registra entran con la orden o no entran, y si falla, la orden se deshace. No abre otra transacción por fuera, así
   que un corte de la BD significa lo mismo que sin ella (una orden `repeatable` se repite). Una consulta y una orden
   `database=False` no la tienen. En el Hub anota las acciones aprobables; el SaaS no la usa.
+- **`live.models.UUIDModel`**: la base de todo modelo propio, con su clave UUIDv7 generada en Python y `custom_data`,
+  un JSON con los datos propios del negocio en ese registro. Empieza vacío (`{}`) y lleva `db_default`, para que el
+  código anterior siga insertando durante un despliegue; nada definido por la plataforma va ahí. Lo escriben las
+  operaciones, nunca un formulario ni el admin (`editable=False`), y se llama «datos personalizados» en español.
 - **Eventos**: `record_event(ctx, "<app>.<entidad>.<hecho>", payload)` solo dentro de un command, en su
   transacción (`live_outboxevent`); tras el COMMIT, `pg_notify(<canal del ámbito>, {"events": […]})` en
   la BD de control. `live.py` de cada app: `live("<consulta>", on=[eventos])`. En el admin de Django
@@ -271,7 +275,8 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
   `App`) y las tablas citadas `APP_TABLE` y `APP_DOC_TABLE`. El SaaS los concreta como dueño
   (`apps/` del SaaS, con la restricción `shared_app_doc_app_lang_unique` y sus migraciones) y el Hub
   como espejo `managed = False` (`shared/` del Hub). `shared.app` lleva también `videos`, el vídeo de
-  YouTube de la app por idioma (su `Help.videos`), que la ficha pública de la app enseña. Cambiar una
+  YouTube de la app por idioma (su `Help.videos`), que la ficha pública de la app enseña, y `shared.app_doc`, el
+  `custom_data` de `UUIDModel`. Cambiar una
   columna es expand/contract entre los dos repos: una nueva lleva `db_default`, porque el SaaS la migra
   antes de que se despliegue el Hub que la escribe; `tests/test_shared_catalog.py` fija las columnas.
 - **`live.markdown.render_markdown(text, *, image_base="")`**: markdown a HTML limpio (`markdown` +

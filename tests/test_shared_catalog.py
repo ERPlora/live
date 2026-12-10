@@ -46,6 +46,7 @@ APP_COLUMNS = [
 #: (column, Postgres type, null) of shared.app_doc, in column order.
 APP_DOC_COLUMNS = [
     ("id", "uuid", False),
+    ("custom_data", "jsonb", False),
     ("app_id", "varchar(63)", False),
     ("lang", "varchar(8)", False),
     ("markdown", "text", False),
