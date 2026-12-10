@@ -15,8 +15,8 @@ class UUIDModel(models.Model):
     """Base of every model of our own: a UUIDv7 key, time-ordered and generated in Python."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid7, editable=False)
-    # The business's own data on a record; nothing defined by the platform goes here.
-    custom_data = models.JSONField(blank=True, default=dict, db_default={})
+    # The business's own data on a record; nothing defined by the platform goes here. Written by operations only.
+    custom_data = models.JSONField(_("custom data"), blank=True, default=dict, db_default={}, editable=False)
 
     class Meta:
         abstract = True

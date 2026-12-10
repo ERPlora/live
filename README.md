@@ -68,7 +68,8 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   `database=False` no la tienen. En el Hub anota las acciones aprobables; el SaaS no la usa.
 - **`live.models.UUIDModel`**: la base de todo modelo propio, con su clave UUIDv7 generada en Python y `custom_data`,
   un JSON con los datos propios del negocio en ese registro. Empieza vacío (`{}`) y lleva `db_default`, para que el
-  código anterior siga insertando durante un despliegue; nada definido por la plataforma va ahí.
+  código anterior siga insertando durante un despliegue; nada definido por la plataforma va ahí. Lo escriben las
+  operaciones, nunca un formulario ni el admin (`editable=False`), y se llama «datos personalizados» en español.
 - **Eventos**: `record_event(ctx, "<app>.<entidad>.<hecho>", payload)` solo dentro de un command, en su
   transacción (`live_outboxevent`); tras el COMMIT, `pg_notify(<canal del ámbito>, {"events": […]})` en
   la BD de control. `live.py` de cada app: `live("<consulta>", on=[eventos])`. En el admin de Django

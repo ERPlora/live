@@ -7,6 +7,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection, models
+from django.utils import translation
 from live.models import OutboxEvent, UUIDModel
 
 
@@ -39,6 +40,19 @@ def test_uuid_model_gives_every_record_an_empty_custom_data_by_default():
     assert field.has_db_default()
     assert field.db_default == {}
     assert OutboxEvent._meta.get_field("custom_data").model is OutboxEvent
+
+
+def test_custom_data_is_written_by_operations_never_by_a_form_or_the_admin():
+    assert not UUIDModel._meta.get_field("custom_data").editable
+
+
+def test_custom_data_is_named_in_both_languages():
+    field = UUIDModel._meta.get_field("custom_data")
+
+    with translation.override("en"):
+        assert str(field.verbose_name) == "custom data"
+    with translation.override("es"):
+        assert str(field.verbose_name) == "datos personalizados"
 
 
 @pytest.mark.django_db
