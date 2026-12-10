@@ -234,3 +234,15 @@ async def test_the_executor_and_broker_are_left_clean(client, readers):
 
     await eventually(lambda: broker.listener.channels == {})
     assert executor._pending == {}
+
+
+async def test_adding_a_subscription_the_stream_has_runs_it_again_and_answers_it_unchanged(client, readers, counted):
+    reader, token = await open_with_token(client, readers, [listing("l1", 1), listing("l2", 2)])
+    counted.runs.clear()
+
+    await post_change(client, token, add=[listing("l1", 1)])
+
+    frame = await reader.next_data_frame()
+    assert (frame.event, frame.data["id"], frame.data["rev"]) == ("result", "l1", 2)
+    assert counted.runs == [1]
+    assert await reader.nothing_within(0.3) == []
