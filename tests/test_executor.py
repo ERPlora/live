@@ -198,9 +198,11 @@ async def test_permission_revoked_mid_stream_errors_and_unsubscribes(make_execut
     frame = await next_queued(stream.queue)
 
     assert frame.event == "error"
+    # The client hears the stream let it go: it asks for it again with its next change.
     assert frame.data == {
         "id": "s1",
         "error": {"code": "permission_denied", "message": "Permission 'testapp.view' is required."},
+        "dropped": True,
     }
     assert "s1" not in stream.subs
 
@@ -254,6 +256,7 @@ async def test_another_operation_error_keeps_the_subscription(make_executor):
     (frame,) = await drain(stream.queue)
     assert frame.event == "error"
     assert frame.data["error"] == {"code": "not_found", "message": "Thing not found."}
+    assert "dropped" not in frame.data
     assert "s1" in stream.subs
 
     state["missing"] = False

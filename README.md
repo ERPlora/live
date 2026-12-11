@@ -91,7 +91,7 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   (al abrir, tras un aviso o tras un alta) relee sesión, negocio y permisos una vez y usa una sola conexión a la base,
   que suelta al acabar (`live.batch`); si entre dos consultas otra tanda espera su ámbito o un hilo, le cede el turno y
   sigue después con el contexto ya leído. Envío solo si cambia el hash; un resultado de una suscripción quitada o
-  sustituida mientras se ejecutaba se descarta. Red de seguridad cada 300 s; si el `LISTEN` (uno por proceso, fuera de
+  sustituida mientras se ejecutaba se descarta, y el `error` de una que el stream suelta (permiso retirado, app apagada) lleva `dropped`, para que el cliente la vuelva a pedir con su siguiente cambio. Red de seguridad cada 300 s; si el `LISTEN` (uno por proceso, fuera de
   PgBouncer) se pierde, cada stream del proceso termina con `bye` al volver y su cliente lo abre otra vez con todo.
   Sin Redis ni Channels.
 - **Eventos de fin de sesión** (`LIVE["session_events"]`, opcional; FIX-LIVE-SESSION-CLOSED-WAKES-ONLY-SESSION-LIST):

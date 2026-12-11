@@ -162,9 +162,14 @@ def failure(stream: Stream, exc: Exception, sub: Subscription) -> bytes | Passin
 
 
 def error(sub: Subscription, envelope: dict) -> bytes:
+    """The ``error`` frame of ``sub``; ``dropped`` says the stream let it go, so its client asks for it again with its
+    next change."""
     # After an error the client shows it; the next result must be sent even if it is the old one.
     sub.last_hash = None
-    return frame(ERROR, {"id": sub.id, "error": envelope})
+    data = {"id": sub.id, "error": envelope}
+    if sub.dropped:
+        data["dropped"] = True
+    return frame(ERROR, data)
 
 
 def _result(stream: Stream, sub: Subscription, data: Any) -> bytes | None:
