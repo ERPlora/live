@@ -77,17 +77,23 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   la bandeja de salida», traducidos por `live/locale/es` (`tests/test_admin.py`).
 - **`/api/live`** (SSE, una conexión por pestaña): `GET /api/live?s=<base64url JSON [{id, op, params}]>`
   abre el stream con sus suscripciones; mientras sigue abierto, `POST /api/live` con
-  `{token, add: [{id, op, params}], remove: [id]}` las cambia (`token`, el que da su `hello`; 202, 400
-  `invalid_change`, 413 `change_too_large` por encima de 7000 bytes). Solo se ejecuta lo añadido: lo demás sigue
-  vivo sin volver a ejecutarse. El cambio puede caer en cualquier proceso o tarea: viaja al que tiene el stream por
-  `NOTIFY` en el canal propio del stream (`livestream_<token>`), en la BD de control, así que no hace falta
-  afinidad del ALB (`live.stream_changes`). Frames `hello {stream, token}`, `result {id, data, rev}`, `error {id,
-  error}`, `heartbeat` (15 s) y `bye`; `retry: 3000`; sin `Last-Event-ID` (resultados completos al reconectar).
-  Límites: 50 suscripciones, 256 KB por resultado, listas con `limit` ≤ 100. Ejecutor: 3 hilos por proceso, 1 tanda
-  por ámbito, ráfagas de 150 ms; cada tanda (al abrir, tras un aviso o tras un alta) relee sesión, negocio y permisos
-  una vez y usa una sola conexión a la base, que suelta al acabar (`live.batch`); envío solo si cambia el hash. Red de
-  seguridad cada 300 s; si el `LISTEN` (uno por proceso, fuera de PgBouncer) se pierde o llega tarde, cada stream del
-  proceso termina con `bye` y su cliente lo vuelve a abrir con todo. Sin Redis ni Channels.
+  `{token, seq, add: [{id, op, params}], remove: [id]}` las cambia (`token`, el secreto que da su `hello`; `seq`, el
+  número del cambio desde 1). El POST pide la misma persona, sesión y ámbito que abrieron el stream (401 sin nadie; uno
+  de otra persona o sesión no se aplica), mide el cuerpo antes de leerlo (413 `change_too_large` por encima de 7000
+  bytes; 400 `invalid_change`) y responde 202. Solo se ejecuta lo añadido: lo demás sigue vivo sin volver a
+  ejecutarse. El proceso que tiene el stream aplica el cambio él mismo; otro se lo pasa por `NOTIFY` en el canal propio
+  del stream, con el nombre hecho de una huella del token (el token no sale en registros ni en el texto de una
+  sentencia), así que no hace falta afinidad del ALB; los cambios se aplican en el orden de `seq`
+  (`live.stream_changes`). Un stream que aún no oye su canal manda el `hello` sin token y su cliente lo reabre en cada
+  cambio. Frames `hello {stream, token}`, `result {id, data, rev}`, `error {id, error}`, `heartbeat` (15 s) y `bye`;
+  `retry: 3000`; sin `Last-Event-ID` (resultados completos al reconectar). Límites: 50 suscripciones, 256 KB por
+  resultado, listas con `limit` ≤ 100. Ejecutor: 3 hilos por proceso, 1 tanda por ámbito, ráfagas de 150 ms; cada tanda
+  (al abrir, tras un aviso o tras un alta) relee sesión, negocio y permisos una vez y usa una sola conexión a la base,
+  que suelta al acabar (`live.batch`); si entre dos consultas otra tanda espera su ámbito o un hilo, le cede el turno y
+  sigue después con el contexto ya leído. Envío solo si cambia el hash; un resultado de una suscripción quitada o
+  sustituida mientras se ejecutaba se descarta. Red de seguridad cada 300 s; si el `LISTEN` (uno por proceso, fuera de
+  PgBouncer) se pierde, cada stream del proceso termina con `bye` al volver y su cliente lo abre otra vez con todo.
+  Sin Redis ni Channels.
 - **Eventos de fin de sesión** (`LIVE["session_events"]`, opcional; FIX-LIVE-SESSION-CLOSED-WAKES-ONLY-SESSION-LIST):
   los eventos que pueden haber terminado la sesión con la que se abrió un stream (en el SaaS,
   `accounts.session.closed`: salir, una contraseña nueva, «Cerrar las demás sesiones»). Ninguna consulta viva tiene

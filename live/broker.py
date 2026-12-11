@@ -120,7 +120,7 @@ class Listener:
             self._wake.set()
 
     async def wait_listening(self, *channels: str, timeout: float | None = None) -> bool:
-        """Wait until every one of ``channels`` is LISTENed; on timeout, end every stream once connected."""
+        """Wait until every one of ``channels`` is LISTENed; on timeout, end every stream once it connects again."""
         if self._synced is None or self._heard(channels):
             return self._heard(channels)
         try:
@@ -130,7 +130,6 @@ class Listener:
                         lambda: all(channel in self.listened or channel not in self.channels for channel in channels)
                     )
         except TimeoutError:
-            logger.warning("Live listener is not listening on %s yet; the stream starts without it.", ", ".join(channels))
             self._end_needed = True
         return self._heard(channels)
 
@@ -270,14 +269,18 @@ class Broker:
     def executor(self):
         return self._executor or executor_module.executor
 
-    async def register(self, stream: Stream) -> None:
+    async def register(self, stream: Stream) -> bool:
         """Add a stream and wait until its channels are LISTENed (so no COMMIT, nor any change of its subscriptions,
-        after it is missed)."""
+        after it is missed); whether they are, after the wait: a stream not heard on its own channel yet gives its
+        client no token, and every change of its subscriptions opens it again."""
         self._streams.setdefault(stream.channel, {})[stream.id] = stream
         self._own[stream.own_channel] = stream
         self.listener.listen(stream.channel)
         self.listener.listen(stream.own_channel)
-        await self.listener.wait_listening(stream.channel, stream.own_channel)
+        heard = await self.listener.wait_listening(stream.channel, stream.own_channel)
+        if not heard:
+            logger.warning("Live listener is not listening for stream %s yet; it starts without changes.", stream.id)
+        return heard
 
     def unregister(self, stream: Stream) -> None:
         streams = self._streams.get(stream.channel)
@@ -294,8 +297,7 @@ class Broker:
         the scope's channel."""
         own = self._own.get(channel)
         if own is not None:
-            # Before any await: the changes of one stream are applied in the order they were sent.
-            self.executor.run_added(own, stream_changes.apply(own, payload))
+            self.change(own, stream_changes.decode(payload))
             return
         streams = self.streams_for(channel)
         if not streams:
@@ -303,6 +305,19 @@ class Broker:
         names = event_names(payload)
         for stream in streams:
             await self.executor.on_events(stream, names)
+
+    def stream_on(self, channel: str) -> Stream | None:
+        """The stream of this process whose own channel is ``channel``."""
+        return self._own.get(channel)
+
+    def change(self, stream: Stream, notice: dict | None) -> None:
+        """Apply a change of ``stream``'s subscriptions and run what it adds; one it cannot read ends the stream, and
+        its client opens it again with everything."""
+        if notice is None:
+            logger.error("Live stream %s got a change it cannot read; it ends so its client opens it again.", stream.id)
+            stream.close()
+            return
+        self.executor.run_added(stream, stream_changes.receive(stream, notice))
 
     def end_all(self) -> None:
         """End every stream of the process with ``bye`` (the LISTEN connection came back, or was late): what it missed

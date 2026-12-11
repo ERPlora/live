@@ -11,8 +11,10 @@ from live.errors import OperationError, Unauthorized
 from live.executor import BYE_FRAME
 from live.operations import registry
 
-from tests.live_helpers import drain, next_queued, parse_frame
+from tests.live_helpers import drain, eventually, next_queued, parse_frame
 from tests.test_executor import (  # noqa: F401 - live_builder, its autouse fixture, sets these tests up too
+    SCOPE_A,
+    SCOPE_B,
     FakeOp,
     live_builder,
     make_stream,
@@ -171,3 +173,106 @@ async def test_a_query_that_signs_the_stream_out_stops_the_pass(make_executor):
     assert (first.op.calls, second.op.calls) == (1, 0)
     assert stream.closed
     assert await drain(stream.queue) == [parse_frame(BYE_FRAME)]
+
+
+# A subscription replaced or removed while it runs
+
+
+async def test_a_run_of_a_subscription_replaced_meanwhile_sends_nothing_and_no_revision_repeats(make_executor):
+    executor = make_executor()
+    stream = make_stream()
+    release = threading.Event()
+    rows = [[thing(1)]]
+
+    def slow_then_new(ctx, params):
+        if len(rows) > 1:
+            assert release.wait(2.0)
+        return ThingListOut(rows=rows[-1])
+
+    old = subscribe(stream, FakeOp(body=slow_then_new), "s1")
+    await executor.run_all(stream)
+    assert [(f.data["id"], f.data["rev"]) for f in await drain(stream.queue)] == [("s1", 1)]
+
+    rows.append([thing(1), thing(2)])
+    running = asyncio.ensure_future(executor.run_all(stream))
+    await asyncio.sleep(0.05)  # the old object's run is waiting in its thread
+    new = executor_module.Subscription(id="s1", op=old.op, params=old.params, rev=old.rev)
+    stream.subs["s1"] = new
+    executor.run_added(stream, [new])
+    release.set()
+    await running
+    await eventually(lambda: new.answers == 1)
+
+    frames = await drain(stream.queue)
+    assert [(f.event, f.data["id"], f.data["rev"]) for f in frames] == [("result", "s1", 2)]
+
+
+# A pass gives its turn back to whoever waits
+
+
+def _recorded(order, label, gate=None):
+    def body(ctx, params):
+        order.append(label)
+        if gate is not None:
+            assert gate.wait(2.0)
+        return ThingListOut(rows=[])
+
+    return FakeOp(body=body)
+
+
+async def test_a_long_pass_lets_another_stream_of_its_scope_in_between_two_queries(make_executor):
+    executor = make_executor()
+    order = []
+    first_started = threading.Event()
+    go_on = threading.Event()
+    long = make_stream(actor="ana")
+
+    def first(ctx, params):
+        order.append("A1")
+        first_started.set()
+        assert go_on.wait(2.0)
+        return ThingListOut(rows=[])
+
+    subscribe(long, FakeOp(body=first), "a1")
+    subscribe(long, _recorded(order, "A2"), "a2")
+    subscribe(long, _recorded(order, "A3"), "a3")
+    short = make_stream(actor="bo")
+    subscribe(short, _recorded(order, "B1"), "b1")
+
+    running = asyncio.ensure_future(executor.run_all(long))
+    await asyncio.get_running_loop().run_in_executor(None, first_started.wait, 2.0)
+    waiting = asyncio.ensure_future(executor.run_all(short))
+    await asyncio.sleep(0.05)  # B waits for the scope
+    go_on.set()
+    await asyncio.gather(running, waiting)
+
+    assert order == ["A1", "B1", "A2", "A3"]
+    assert LiveTestContextBuilder.refreshes == 2  # one per pass, the long one's too
+
+
+async def test_a_long_pass_lets_another_scope_have_a_thread_in_between_two_queries(make_executor):
+    executor = make_executor(max_workers=1)
+    order = []
+    first_started = threading.Event()
+    go_on = threading.Event()
+    long = make_stream(SCOPE_A)
+
+    def first(ctx, params):
+        order.append("A1")
+        first_started.set()
+        assert go_on.wait(2.0)
+        return ThingListOut(rows=[])
+
+    subscribe(long, FakeOp(body=first), "a1")
+    subscribe(long, _recorded(order, "A2"), "a2")
+    other = make_stream(SCOPE_B)
+    subscribe(other, _recorded(order, "B1"), "b1")
+
+    running = asyncio.ensure_future(executor.run_all(long))
+    await asyncio.get_running_loop().run_in_executor(None, first_started.wait, 2.0)
+    waiting = asyncio.ensure_future(executor.run_all(other))
+    await asyncio.sleep(0.05)  # B waits for a thread
+    go_on.set()
+    await asyncio.gather(running, waiting)
+
+    assert order == ["A1", "B1", "A2"]

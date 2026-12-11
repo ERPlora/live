@@ -179,12 +179,14 @@ ITEM = {"id": "a1", "op": "app.thing.list", "params": {"limit": 5}}
 
 
 def change(**fields) -> bytes:
-    return json.dumps({"token": TOKEN, "add": [], "remove": [], **fields}).encode()
+    return json.dumps({"token": TOKEN, "seq": 1, "add": [], "remove": [], **fields}).encode()
 
 
 class TestParseChange:
     def test_a_change_adds_and_removes_by_id(self):
-        assert sse.parse_change(change(add=[ITEM], remove=["old"])) == {"token": TOKEN, "add": [ITEM], "remove": ["old"]}
+        assert sse.parse_change(change(add=[ITEM], remove=["old"])) == {
+            "token": TOKEN, "seq": 1, "add": [ITEM], "remove": ["old"]
+        }
 
     def test_a_text_payload_is_read_as_well(self):
         assert sse.parse_change(change(remove=["old"]).decode())["remove"] == ["old"]
@@ -195,6 +197,9 @@ class TestParseChange:
             b"not json",
             b"[]",
             json.dumps({"token": TOKEN, "add": []}).encode(),
+            change(seq=0),
+            change(seq="1"),
+            change(seq=True),
             change(extra=1),
             change(token="short"),
             change(token=TOKEN.upper()),
@@ -218,5 +223,8 @@ class TestParseChange:
             sse.parse_change(change(add=big))
 
 
-def test_a_streams_changes_have_a_channel_of_their_own():
-    assert sse.stream_channel(TOKEN) == f"livestream_{TOKEN}"
+def test_a_streams_changes_have_a_channel_of_their_own_that_does_not_show_its_token():
+    channel = sse.stream_channel(TOKEN)
+
+    assert channel == sse.stream_channel(TOKEN) != sse.stream_channel("f" * 32)
+    assert channel.startswith("livestream_") and TOKEN not in channel

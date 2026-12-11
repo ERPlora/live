@@ -49,6 +49,15 @@ class Passing:
     failure: OperationError
 
 
+@dataclass(frozen=True)
+class Paused:
+    """A batch that gave its turn back between two queries: the context it read, to go on with ``waiting`` without
+    reading it again."""
+
+    ctx: OperationContext
+    waiting: list[Subscription]
+
+
 #: Where a batch stopped: the passing error it met and the subscriptions still to answer, that one first.
 Stopped = tuple[Passing, list["Subscription"]]
 #: How a batch hands a subscription's frame over (``None``: its result did not change).
@@ -59,34 +68,49 @@ def still_subscribed(stream: Stream, sub: Subscription) -> bool:
     return stream.subs.get(sub.id) is sub
 
 
-def run(stream: Stream, subs: list[Subscription], post: Post) -> Stopped | None:
+def _idle() -> bool:
+    return False
+
+
+def run(
+    stream: Stream, subs: list[Subscription], post: Post, ctx: OperationContext | None = None, busy: Callable = _idle
+) -> Stopped | Paused | None:
     """Run ``subs`` as one batch in the calling thread and ``post`` each frame as it is ready: ``None`` when every
-    subscription still subscribed was answered, or where a passing error stopped it."""
+    subscription still subscribed was answered, where a passing error stopped it, or where it gave its turn back
+    because ``busy()`` said someone waits. ``ctx``: the context a batch that gave its turn back already read."""
     try:
         with override(stream.ctx.language):
-            return _run_in_language(stream, subs, post)
+            return _run_in_language(stream, subs, post, ctx, busy)
     finally:
         close_old_connections()
 
 
-def _run_in_language(stream: Stream, subs: list[Subscription], post: Post) -> Stopped | None:
+def _run_in_language(
+    stream: Stream, subs: list[Subscription], post: Post, ctx: OperationContext | None, busy: Callable
+) -> Stopped | Paused | None:
     builder = get_builder()
     with contextlib.ExitStack() as context:
         try:
             context.enter_context(entered(builder, stream.ctx))
-            ctx = builder.refresh(stream.ctx)
+            ctx = builder.refresh(stream.ctx) if ctx is None else ctx
         except Exception as exc:
             # The context could not be entered or re-read: every subscription of the batch hears why.
             return _answer_each(stream, subs, partial(failure, stream, exc), post)
-        return _answer_each(stream, subs, partial(answer, stream, ctx), post)
+        left = _answer_each(stream, subs, partial(answer, stream, ctx), post, busy)
+        return Paused(ctx, left) if isinstance(left, list) else left
 
 
-def _answer_each(stream: Stream, subs: list[Subscription], answering: Callable, post: Post) -> Stopped | None:
+def _answer_each(
+    stream: Stream, subs: list[Subscription], answering: Callable, post: Post, busy: Callable = _idle
+) -> Stopped | list[Subscription] | None:
+    """``post`` each answer in turn; the subscriptions left when ``busy()`` asks for the turn between two queries."""
     for index, sub in enumerate(subs):
         if stream.closed:
             return None
         if not still_subscribed(stream, sub):
             continue
+        if index and busy():
+            return subs[index:]
         data = answering(sub)
         if isinstance(data, Passing):
             return data, subs[index:]

@@ -22,6 +22,7 @@ query, that batch's refresh is the re-read.
 import asyncio
 import logging
 import secrets
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
@@ -84,6 +85,9 @@ class Stream:
         #: The last revision of each subscription removed: one added back goes on from it, so a client that keeps an
         #: optimistic change until a newer revision never waits for one that went back.
         self.revs: dict[str, int] = {}
+        #: The number of the last change applied (``live.stream_changes``), and the ones that came before their turn.
+        self.changes_applied = 0
+        self.changes_waiting: dict[int, dict] = {}
         self.queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=QUEUE_MAX if maxsize is None else maxsize)
         self.closed = False
 
@@ -156,6 +160,9 @@ class Executor:
         self._gates: dict[Scope, _Gate] = {}
         self._pending: dict[Stream, _Pending] = {}
         self._tasks: set[asyncio.Task] = set()
+        #: Passes handed to the pool that no thread has started yet.
+        self._queued = 0
+        self._queued_lock = threading.Lock()
 
     async def run_all(self, stream: Stream) -> None:
         """Run every subscription of the stream once (initial results, safety re-run)."""
@@ -223,30 +230,35 @@ class Executor:
     async def _run_subs(self, stream: Stream, subs: list[Subscription]) -> bool:
         """Run ``subs`` as one batch and queue their frames; whether the batch ran (and so re-read the stream's context).
 
-        A passing error is its scope's (its hub busy for a moment): the batch stops at that subscription, waits once,
-        outside the scope's turn, and goes on from it in a new batch, up to :data:`PASSING_ERROR_RETRIES` more times;
-        then every subscription still unanswered gets that error frame. However many subscriptions wait, a pass waits
-        at most ``PASSING_ERROR_RETRIES`` × :data:`MAX_RETRY_AFTER`."""
+        Between two queries, a batch that keeps someone waiting (another pass of its scope, or one waiting for a thread)
+        gives its turn back and goes on after them, with the context it already read. A passing error is its scope's
+        (its hub busy for a moment): the batch stops at that subscription, waits once, outside the scope's turn, and goes
+        on from it in a new batch, up to :data:`PASSING_ERROR_RETRIES` more times; then every subscription still
+        unanswered gets that error frame. However many subscriptions wait, a pass waits at most
+        ``PASSING_ERROR_RETRIES`` × :data:`MAX_RETRY_AFTER`."""
         ran = False
-        waiting = list(subs)
+        waiting, ctx = list(subs), None
         answered_before = {sub.id: sub.answers for sub in waiting}
         handoff = batch.Handoff(self._get_loop(), partial(self._deliver, stream))
-        for retries_left in range(PASSING_ERROR_RETRIES, -1, -1):
+        busy = partial(self._busy, stream.scope)
+        retries_left = PASSING_ERROR_RETRIES
+        while True:
             wanted = partial(_any_subscribed, stream, waiting)
-            stopped = await self._in_thread(stream, wanted, batch.run, stream, waiting, handoff.post)
+            stopped = await self._in_thread(stream, wanted, batch.run, stream, waiting, handoff.post, ctx, busy)
             # Whatever the thread handed over and the loop has not delivered yet, before deciding anything on it.
             handoff.deliver()
-            if stopped is _SKIPPED:
-                return ran
+            if stopped is _SKIPPED or stopped is None:
+                return ran or stopped is None
             ran = True
-            if stopped is None:
-                return ran
-            passing, waiting = stopped
+            if isinstance(stopped, batch.Paused):
+                waiting, ctx = stopped.waiting, stopped.ctx
+                continue
+            (passing, waiting), ctx = stopped, None
             if not retries_left:
                 self._give_up(stream, waiting, answered_before, passing)
                 return ran
+            retries_left -= 1
             await self.sleep(min(passing.retry_after, MAX_RETRY_AFTER))
-        return ran
 
     def _give_up(self, stream: Stream, waiting: list[Subscription], answered_before: dict, passing: batch.Passing) -> None:
         delivered = False
@@ -260,9 +272,15 @@ class Executor:
 
     @staticmethod
     def _deliver(stream: Stream, sub: Subscription, data: bytes | None) -> None:
-        """Queue ``sub``'s frame (``None``: its result did not change), and forget it if its error dropped it."""
+        """Queue ``sub``'s frame (``None``: its result did not change), and forget it if its error dropped it. The frame
+        of a subscription replaced or removed while it ran is dropped: the stream no longer has it."""
+        if data == BYE_FRAME:
+            stream.put(data)
+            return
+        if stream.subs.get(sub.id) is not sub:
+            return
         sub.answers += 1
-        if sub.dropped and stream.subs.get(sub.id) is sub:
+        if sub.dropped:
             del stream.subs[sub.id]
         if data is not None:
             stream.put(data)
@@ -287,14 +305,29 @@ class Executor:
         if stream.closed or not wanted():
             self._release(stream.scope, gate)
             return _SKIPPED
+        with self._queued_lock:
+            self._queued += 1
         try:
-            future = self._get_loop().run_in_executor(self._get_pool(), fn, *args)
+            future = self._get_loop().run_in_executor(self._get_pool(), self._started, fn, *args)
         except BaseException:
+            with self._queued_lock:
+                self._queued -= 1
             self._release(stream.scope, gate)
             raise
         # The scope stays taken until the thread is done, even if the awaiting stream goes away.
         future.add_done_callback(lambda _future: self._release(stream.scope, gate))
         return await asyncio.shield(future)
+
+    def _started(self, fn: Callable, *args: Any) -> Any:
+        with self._queued_lock:
+            self._queued -= 1
+        return fn(*args)
+
+    def _busy(self, scope: Scope) -> bool:
+        """Whether a pass of ``scope`` keeps someone waiting: another pass of the same scope, or one waiting for a
+        thread. Asked from a batch's thread, between two queries."""
+        gate = self._gates.get(scope)
+        return (gate is not None and gate.users > 1) or self._queued > 0
 
     def _reread_one(self, stream: Stream) -> bytes | None:
         """Re-read the stream's context in a worker thread, as a run does before its query: ``bye`` if the stream may

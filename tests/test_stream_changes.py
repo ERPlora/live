@@ -1,10 +1,12 @@
 """``POST /api/live``: an open stream changes its subscriptions without being opened again, and runs only the new ones.
 
-The change reaches the stream through a Postgres notification on the stream's own channel, as it would from another
-process; these tests go through the real broker and its one LISTEN connection."""
+The process that holds the stream applies a change it receives itself; one that reaches another process travels on the
+stream's own channel, through Postgres. These tests go through the real broker and its one LISTEN connection."""
 
+import itertools
 import json
 import re
+from collections import defaultdict
 
 import pytest
 from django.db import connections
@@ -36,9 +38,9 @@ def requests_release_their_connection(monkeypatch):
     was notified on is closed in the request's own thread, so none outlives the test."""
     send = stream_changes.send
 
-    def send_and_release(change):
+    def send_and_release(token, notice):
         try:
-            send(change)
+            send(token, notice)
         finally:
             connections.close_all()
 
@@ -71,9 +73,19 @@ def counted(monkeypatch):
     return op
 
 
+#: The next change number of each token, as the client counts them from its stream's hello.
+_seqs: defaultdict[str, itertools.count] = defaultdict(lambda: itertools.count(1))
+
+
 async def post_change(client, token: str, *, add=(), remove=(), **who):
-    body = json.dumps({"token": token, "add": list(add), "remove": list(remove)})
+    body = json.dumps({"token": token, "seq": next(_seqs[token]), "add": list(add), "remove": list(remove)})
     return await client.post("/api/live", body, content_type="application/json", headers=headers_for(**who))
+
+
+@pytest.fixture
+def from_another_process(monkeypatch):
+    """The change reaches a process that does not hold the stream: it travels through Postgres."""
+    monkeypatch.setattr(broker, "stream_on", lambda channel: None)
 
 
 async def open_with_token(client, readers, subs):
@@ -103,6 +115,7 @@ async def test_the_hello_gives_a_token_to_change_the_stream_that_is_not_its_id(c
 # Adding, removing and changing a subscription
 
 
+@pytest.mark.usefixtures("from_another_process")
 async def test_adding_a_subscription_runs_only_that_one(client, readers, counted):
     await create_thing("one")
     reader, token = await open_with_token(client, readers, [listing("l1", 1), listing("l2", 2), listing("l3", 3)])
@@ -246,3 +259,30 @@ async def test_adding_a_subscription_the_stream_has_runs_it_again_and_answers_it
     assert (frame.event, frame.data["id"], frame.data["rev"]) == ("result", "l1", 2)
     assert counted.runs == [1]
     assert await reader.nothing_within(0.3) == []
+
+
+async def test_the_process_that_holds_the_stream_applies_a_change_itself_without_a_notification(
+    client, readers, counted, monkeypatch
+):
+    notified = []
+    monkeypatch.setattr(stream_changes.outbox, "notify_channel", lambda *args: notified.append(args))
+    reader, token = await open_with_token(client, readers, [listing("l1", 1)])
+
+    assert (await post_change(client, token, add=[listing("l2", 2)])).status_code == 202
+
+    frame = await reader.next_data_frame()
+    assert (frame.data["id"], notified) == ("l2", [])
+
+
+async def test_changes_are_applied_in_the_order_the_client_numbered_them(client, readers):
+    reader, token = await open_with_token(client, readers, [LIST])
+    (stream,) = broker.streams_for("live_host_a")
+    owner = stream_changes.owner_of(stream.ctx)
+
+    stream_changes.receive(stream, {"seq": 2, "owner": owner, "add": [], "remove": ["l1"]})
+    assert set(stream.subs) == {"list"}
+    added = stream_changes.receive(stream, {"seq": 1, "owner": owner, "add": [listing("l1", 1)], "remove": []})
+    stream_changes.receive(stream, {"seq": 1, "owner": owner, "add": [listing("l1", 1)], "remove": []})
+
+    assert [sub.id for sub in added] == ["l1"]
+    assert set(stream.subs) == {"list"}

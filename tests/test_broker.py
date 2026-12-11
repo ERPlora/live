@@ -12,6 +12,7 @@ import json
 import psycopg
 import pytest
 from live import broker as broker_module
+from live import stream_changes
 from live.broker import APPLICATION_NAME, Broker, control_conninfo
 from live.context import OperationContext, Scope
 from live.errors import LiveMisuse
@@ -269,8 +270,9 @@ async def test_notify_on_channel_dispatches_to_its_streams_only(make_broker, pg,
 # A change of a stream, on its own channel
 
 
-def a_change(stream, add=(), remove=()):
-    return json.dumps({"token": stream.token, "add": list(add), "remove": list(remove)})
+def a_change(stream, add=(), remove=(), seq=1, owner=None):
+    owner = stream_changes.owner_of(stream.ctx) if owner is None else owner
+    return json.dumps({"seq": seq, "owner": owner, "add": list(add), "remove": list(remove)})
 
 
 LISTING = {"id": "l1", "op": "testapp.thing.list", "params": {"limit": 1}}
@@ -298,8 +300,8 @@ async def test_changes_of_a_stream_are_applied_in_the_order_they_were_sent(make_
     stream = make_stream("a")
     await broker.register(stream)
 
-    await notify(pg, stream.own_channel, a_change(stream, add=[LISTING]))
-    await notify(pg, stream.own_channel, a_change(stream, remove=["l1"]))
+    await notify(pg, stream.own_channel, a_change(stream, add=[LISTING], seq=1))
+    await notify(pg, stream.own_channel, a_change(stream, remove=["l1"], seq=2))
 
     await eventually(lambda: len(broker.executor.added) == 2)
     assert broker.executor.added == [(stream.id, ["l1"]), (stream.id, [])]
@@ -309,10 +311,10 @@ async def test_changes_of_a_stream_are_applied_in_the_order_they_were_sent(make_
 @pytestmark_db
 async def test_a_change_the_stream_cannot_read_ends_it(make_broker, pg):
     broker = make_broker()
-    stream, other = make_stream("a"), make_stream("a")
+    stream = make_stream("a")
     await broker.register(stream)
 
-    await notify(pg, stream.own_channel, a_change(other, add=[LISTING]))
+    await notify(pg, stream.own_channel, "not a change")
 
     await eventually(lambda: stream.closed)
     assert await next_queued(stream.queue) == parse_frame(BYE_FRAME)
@@ -413,3 +415,31 @@ async def test_stop_closes_the_listen_connection(make_broker, pg):
 
 async def _no_listener(pg):
     return await listener_pids(pg) == []
+
+
+@pytestmark_db
+async def test_a_change_from_someone_else_is_not_applied(make_broker, pg):
+    broker = make_broker()
+    stream = make_stream("a")
+    await broker.register(stream)
+
+    await notify(pg, stream.own_channel, a_change(stream, add=[LISTING], owner="f" * 32))
+
+    await eventually(lambda: broker.executor.added)
+    assert broker.executor.added == [(stream.id, [])]
+    assert stream.subs == {}
+    assert not stream.closed
+
+
+@pytestmark_db
+async def test_registering_says_whether_the_streams_channels_are_heard(make_broker, monkeypatch):
+    monkeypatch.setattr(broker_module, "LISTEN_WAIT", 0.05)
+
+    async def slow_connect():
+        await asyncio.sleep(0.3)
+        return await broker_module.default_connect()
+
+    heard = await make_broker().register(make_stream("a"))
+    late = await make_broker(connect=slow_connect).register(make_stream("a"))
+
+    assert (heard, late) == (True, False)

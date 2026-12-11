@@ -1,25 +1,33 @@
 """The subscriptions of an open ``/api/live`` stream, declared when it opens and changed while it stays open.
 
-A change (``POST /api/live``, :func:`live.sse.parse_change`) may reach any process of the project, and the stream
-lives in one of them: :func:`send` hands it to the stream's own channel on the control database, where the process
-that holds the stream listens (``live.broker``), and :func:`apply` changes the stream there. The subscriptions it
-removes stop running; the ones it adds are built as the ones the stream opened with (:func:`build`) and are the only
-ones that run for it.
+A change (``POST /api/live``, :func:`live.sse.parse_change`) comes from whoever opened the stream, signed in as the
+stream was: its :func:`notice` carries a fingerprint of that person, their session and the scope, and :func:`receive`
+applies only the one that matches the stream's. The process that holds the stream receives it itself; another one
+hands it over with :func:`send`, on the stream's own channel of the control database, where the holder listens
+(``live.broker``). The changes of a stream are applied in the order its client numbered them, whichever way each came.
+The subscriptions a change removes stop running; the ones it adds are built as the ones the stream opened with
+(:func:`build`) and are the only ones that run for it.
 """
 
 import json
 import logging
+from hashlib import blake2b
 
 import pydantic
 from django.core.exceptions import NON_FIELD_ERRORS
 
 from live import outbox, sse
+from live.context import OperationContext
 from live.executor import Stream, Subscription
 from live.live_registry import live_registry
 from live.operations import registry
 from live.sse import ERROR, frame
 
 logger = logging.getLogger(__name__)
+
+#: Revisions a stream keeps of the subscriptions it dropped (a search makes one per search), the oldest forgotten first.
+MAX_REMEMBERED_REVS = 256
+_NOTICE_KEYS = frozenset({"seq", "owner", "add", "remove"})
 
 
 def build(item: dict) -> tuple[Subscription | None, bytes | None]:
@@ -51,32 +59,62 @@ def error_frame(sub_id: str, code: str, message: str, *, fields: dict[str, str] 
     return frame(ERROR, {"id": sub_id, "error": error})
 
 
-def send(change: dict) -> None:
-    """Hand a parsed change to the process that holds its stream; nobody hears it if no stream has its token."""
-    outbox.notify_channel(sse.stream_channel(change["token"]), json.dumps(change, separators=(",", ":")))
+def owner_of(ctx: OperationContext) -> str:
+    """A fingerprint of who works with ``ctx``: the scope, the person and their session."""
+    session = getattr(getattr(ctx.request, "session", None), "session_key", None) or ""
+    who = "\0".join((ctx.scope.channel, str(ctx.actor), session))
+    return blake2b(who.encode(), digest_size=16).hexdigest()
 
 
-def apply(stream: Stream, payload: str) -> list[Subscription]:
-    """Change ``stream`` as the notification ``payload`` says: the subscriptions it adds, to run now. One that cannot
-    be built, or would take the stream past :data:`live.sse.MAX_SUBS`, gets its ``error`` frame instead."""
+def notice(change: dict, ctx: OperationContext) -> dict:
+    """What a change tells the stream: what it adds and removes, its number and who sends it, never the token."""
+    return {"seq": change["seq"], "owner": owner_of(ctx), "add": change["add"], "remove": change["remove"]}
+
+
+def send(token: str, notice: dict) -> None:
+    """Hand a change to the process that holds its stream; nobody hears it if no stream has that token."""
+    outbox.notify_channel(sse.stream_channel(token), json.dumps(notice, separators=(",", ":")))
+
+
+def decode(payload: str) -> dict | None:
+    """The notice a notification on a stream's channel carries, or ``None`` if it is none."""
     try:
-        change = sse.parse_change(payload)
-    except ValueError:
-        change = None
-    if change is None or change["token"] != stream.token:
-        # Only this package sends on the stream's channel: the client opens the stream again with everything.
-        logger.error("Live stream %s got a change it cannot read; it ends so its client opens it again.", stream.id)
+        notice = json.loads(payload)
+    except (ValueError, RecursionError):
+        return None
+    return notice if isinstance(notice, dict) and notice.keys() == _NOTICE_KEYS else None
+
+
+def receive(stream: Stream, notice: dict) -> list[Subscription]:
+    """Apply ``notice`` to ``stream`` in its turn, and the ones that waited for it: the subscriptions they add, to run
+    now. One that cannot be built, or would take the stream past :data:`live.sse.MAX_SUBS`, gets its ``error`` frame
+    instead. A notice from someone else, or one already applied, changes nothing."""
+    if notice["owner"] != owner_of(stream.ctx):
+        logger.warning("Live stream %s got a change from someone who did not open it; it is not applied.", stream.id)
+        return []
+    if notice["seq"] > stream.changes_applied:
+        stream.changes_waiting[notice["seq"]] = notice
+    if len(stream.changes_waiting) > sse.MAX_SUBS:
+        logger.error("Live stream %s waits for a change that never came; it ends so its client opens it again.", stream.id)
         stream.close()
         return []
-    for sub_id in change["remove"]:
-        _remove(stream, sub_id)
-    return [sub for item in change["add"] if (sub := _add(stream, item)) is not None]
+    added = []
+    while (waited := stream.changes_waiting.pop(stream.changes_applied + 1, None)) is not None:
+        stream.changes_applied += 1
+        for sub_id in waited["remove"]:
+            _remove(stream, sub_id)
+        added.extend(sub for item in waited["add"] if (sub := _add(stream, item)) is not None)
+    return added
 
 
 def _remove(stream: Stream, sub_id: str) -> None:
     sub = stream.subs.pop(sub_id, None)
-    if sub is not None:
-        stream.revs[sub_id] = sub.rev
+    if sub is None:
+        return
+    stream.revs.pop(sub_id, None)
+    stream.revs[sub_id] = sub.rev
+    if len(stream.revs) > MAX_REMEMBERED_REVS:
+        del stream.revs[next(iter(stream.revs))]
 
 
 def _add(stream: Stream, item: dict) -> Subscription | None:

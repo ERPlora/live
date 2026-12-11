@@ -13,6 +13,7 @@ import base64
 import binascii
 import json
 import re
+from hashlib import blake2b
 from typing import Any
 
 from django.core.serializers.json import DjangoJSONEncoder
@@ -32,12 +33,12 @@ HEARTBEAT_EVERY = 15.0
 #: Reconnection delay the browser is told to use (``retry:`` line), in milliseconds.
 RETRY_MS = 3000
 
-#: Largest change a POST may carry: it travels as one Postgres notification, whose payload stays under 8000 bytes.
+#: Largest change a POST may carry: it may travel as one Postgres notification, whose payload stays under 8000 bytes.
 MAX_CHANGE_BYTES = 7000
 STREAM_CHANNEL_PREFIX = "livestream_"
 
 _SUBSCRIPTION_KEYS = frozenset({"id", "op", "params"})
-_CHANGE_KEYS = frozenset({"token", "add", "remove"})
+_CHANGE_KEYS = frozenset({"token", "seq", "add", "remove"})
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 _BASE64URL = re.compile(r"[A-Za-z0-9_-]*={0,2}")
 _LINE_BREAK = re.compile(r"[\r\n]")
@@ -101,27 +102,27 @@ def parse_subscriptions(s: str, *, max_subs: int = MAX_SUBS) -> list[dict[str, A
 
 
 def parse_change(body: bytes | str) -> dict[str, Any]:
-    """Decode a change of an open stream's subscriptions: ``{"token", "add": [{id, op, params}], "remove": [id]}``.
+    """Decode a change of an open stream's subscriptions: ``{"token", "seq", "add": [{id, op, params}], "remove": [id]}``.
 
-    ``token`` is the one the stream's ``hello`` gave. Raises ``ValueError`` with ``"invalid_change"`` for anything
-    malformed (a repeated id among those added included) and ``"change_too_large"`` past :data:`MAX_CHANGE_BYTES`, what
-    one notification carries to the process that holds the stream.
+    ``token`` is the one the stream's ``hello`` gave and ``seq`` numbers the stream's changes from 1, in the order the
+    client sends them. Raises ``ValueError`` with ``"change_too_large"`` past :data:`MAX_CHANGE_BYTES`, before reading
+    it, and ``"invalid_change"`` for anything malformed (a repeated id among those added included).
     """
+    if len(body.encode() if isinstance(body, str) else body) > MAX_CHANGE_BYTES:
+        raise ValueError("change_too_large")
     try:
         change = json.loads(body)
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ValueError("invalid_change") from exc
     if not _is_change(change) or len({item["id"] for item in change["add"]}) != len(change["add"]):
         raise ValueError("invalid_change")
-    parsed = {"token": change["token"], "add": change["add"], "remove": change["remove"]}
-    if len(json.dumps(parsed, separators=(",", ":")).encode()) > MAX_CHANGE_BYTES:
-        raise ValueError("change_too_large")
-    return parsed
+    return {key: change[key] for key in ("token", "seq", "add", "remove")}
 
 
 def stream_channel(token: str) -> str:
-    """The channel the changes of the stream that gave ``token`` travel on, to whichever process holds it."""
-    return f"{STREAM_CHANNEL_PREFIX}{token}"
+    """The channel the changes of the stream that gave ``token`` travel on, to whichever process holds it: named after
+    a fingerprint of the token, which is a secret, never after the token itself."""
+    return f"{STREAM_CHANNEL_PREFIX}{blake2b(token.encode(), digest_size=16).hexdigest()}"
 
 
 def _is_change(change: Any) -> bool:
@@ -130,6 +131,8 @@ def _is_change(change: Any) -> bool:
         and change.keys() == _CHANGE_KEYS
         and isinstance(change["token"], str)
         and _TOKEN.fullmatch(change["token"]) is not None
+        and type(change["seq"]) is int
+        and change["seq"] > 0
         and isinstance(change["add"], list)
         and all(_is_subscription(item) for item in change["add"])
         and isinstance(change["remove"], list)

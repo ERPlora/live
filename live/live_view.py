@@ -1,10 +1,11 @@
 """``/api/live``: one Server-Sent Events stream per browser tab.
 
 ``GET /api/live?s=…`` opens the stream with its subscriptions (``s`` = base64url JSON ``[{id, op, params}]``).
-While it stays open, ``POST /api/live`` changes them (``{token, add, remove}``, ``token`` being the one its ``hello``
-gave): the stream runs only what was added and the rest keep going untouched. The change may reach any process; it
-travels to the one holding the stream through Postgres (``live.stream_changes``). Frames: ``hello {stream, token}``
-(with ``retry: 3000``), then ``result {id, data, rev}`` or ``error {id, error}`` per subscription, ``heartbeat`` after
+While it stays open, ``POST /api/live`` changes them (``{token, seq, add, remove}``, ``token`` being the one its
+``hello`` gave), for the person, session and scope that opened it: the stream runs only what was added and the rest keep
+going untouched. The change may reach any process; it travels to the one holding the stream through Postgres
+(``live.stream_changes``). Frames: ``hello {stream, token}`` (with ``retry: 3000``; without ``token`` while the stream
+cannot hear its changes yet, and then the client opens it again for each change), then ``result {id, data, rev}`` or ``error {id, error}`` per subscription, ``heartbeat`` after
 :data:`HEARTBEAT_EVERY` idle seconds and ``bye`` when the server ends the stream. A request that cannot become a stream
 (a Host that is no scope, no actor, a malformed ``s``) gets the JSON error envelope instead.
 
@@ -22,7 +23,7 @@ from django.http import Http404, JsonResponse, StreamingHttpResponse
 
 from live import sse, stream_changes
 from live.broker import broker
-from live.context import get_builder
+from live.context import OperationContext, get_builder
 from live.database_cut import marked
 from live.errors import OperationError
 from live.executor import BYE_FRAME, Stream, executor
@@ -54,7 +55,8 @@ async def live_stream(request) -> StreamingHttpResponse | JsonResponse:
     return response
 
 
-async def _open(request) -> StreamingHttpResponse | JsonResponse:
+async def _context(request) -> OperationContext | JsonResponse:
+    """Who opens or changes a stream, as the project's builder reads the request; the error envelope when nobody may."""
     try:
         ctx = await sync_to_async(get_builder().from_request)(request)
     except OperationError as exc:
@@ -65,6 +67,13 @@ async def _open(request) -> StreamingHttpResponse | JsonResponse:
         return _envelope(404, "not_found", "Not found.")
     if ctx is None or ctx.actor is None:
         return _envelope(401, "unauthorized", "Sign in to open a live stream.")
+    return ctx
+
+
+async def _open(request) -> StreamingHttpResponse | JsonResponse:
+    ctx = await _context(request)
+    if isinstance(ctx, JsonResponse):
+        return ctx
     try:
         items = parse_subscriptions(request.GET.get("s", ""))
     except ValueError as exc:
@@ -87,14 +96,23 @@ async def _open(request) -> StreamingHttpResponse | JsonResponse:
 
 
 async def _change(request) -> JsonResponse:
-    """Hand a change of an open stream's subscriptions to the process that holds it. The token is the stream's
-    secret, given only to its client; the identity checks happen where the stream runs what was added."""
+    """Change an open stream's subscriptions, for whoever opened it (the same person, session and scope): applied here
+    when this process holds the stream, else handed to the process that does through Postgres. The body is measured
+    before it is read, and the person checked before anything is sent."""
     try:
         change = parse_change(request.body)
     except ValueError as exc:
         status, message = _INVALID_CHANGE[str(exc)]
         return _envelope(status, str(exc), message)
-    await sync_to_async(stream_changes.send)(change)
+    ctx = await _context(request)
+    if isinstance(ctx, JsonResponse):
+        return ctx
+    notice = stream_changes.notice(change, ctx)
+    stream = broker.stream_on(sse.stream_channel(change["token"]))
+    if stream is not None:
+        broker.change(stream, notice)
+    else:
+        await sync_to_async(stream_changes.send)(change["token"], notice)
     return JsonResponse({}, status=202)
 
 
@@ -116,9 +134,11 @@ class _LiveBody:
         try:
             if self._released:
                 return
-            # Its token comes once the stream hears its own channel: no change the client sends with it is missed.
-            await broker.register(stream)
-            yield frame(HELLO, {"stream": stream.id, "token": stream.token}, retry_ms=RETRY_MS)
+            # Its token comes only once the stream hears its own channel: no change the client sends with it is missed.
+            hello = {"stream": stream.id}
+            if await broker.register(stream):
+                hello["token"] = stream.token
+            yield frame(HELLO, hello, retry_ms=RETRY_MS)
             for rejected in self._rejected:
                 yield rejected
             if self._released:
