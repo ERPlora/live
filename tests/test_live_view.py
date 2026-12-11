@@ -351,12 +351,15 @@ async def test_a_host_that_is_no_scope_is_a_404_envelope(client, monkeypatch):
     assert broker.channel_count() == 0
 
 
-async def test_only_get_opens_a_stream(client):
-    response = await client.post("/api/live", {}, headers=headers_for())
+async def test_only_get_opens_a_stream_and_post_changes_one(client):
+    response = await client.delete("/api/live", headers=headers_for())
 
     assert response.status_code == 405
-    assert response["Allow"] == "GET"
+    assert response["Allow"] == "GET, POST"
     assert json.loads(response.content)["error"]["code"] == "method_not_allowed"
+    # A POST is a change of an open stream (tests/test_stream_changes.py), never a stream itself.
+    posted = await client.post("/api/live", {}, headers=headers_for())
+    assert (posted.status_code, posted.json()["error"]["code"]) == (400, "invalid_change")
 
 
 # Scope isolation and delivery after the COMMIT
@@ -422,8 +425,9 @@ async def test_a_signed_out_user_gets_bye_and_the_stream_ends(client, readers):
 
 async def test_disconnect_unregisters_the_stream(client, readers):
     _, reader, _ = await open_and_settle(client, readers, [LIST])
+    (stream,) = broker.streams_for("live_host_a")
     assert broker.channel_count() == 1
-    assert broker.listener.channels == {"live_host_a": 1}
+    assert broker.listener.channels == {"live_host_a": 1, stream.own_channel: 1}
 
     await reader.disconnect()  # what Django's ASGI handler does when the client goes away
 

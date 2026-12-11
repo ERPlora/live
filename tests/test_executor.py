@@ -7,7 +7,7 @@ import time
 import psycopg
 import pytest
 from django.utils.translation import gettext, gettext_lazy
-from live import executor as executor_module
+from live import batch
 from live.context import OperationContext, Scope
 from live.errors import AppInactive, NotFound, PermissionDenied
 from live.executor import BYE_FRAME, QUEUE_MAX, Stream, Subscription
@@ -198,9 +198,11 @@ async def test_permission_revoked_mid_stream_errors_and_unsubscribes(make_execut
     frame = await next_queued(stream.queue)
 
     assert frame.event == "error"
+    # The client hears the stream let it go: it asks for it again with its next change.
     assert frame.data == {
         "id": "s1",
         "error": {"code": "permission_denied", "message": "Permission 'testapp.view' is required."},
+        "dropped": True,
     }
     assert "s1" not in stream.subs
 
@@ -254,6 +256,7 @@ async def test_another_operation_error_keeps_the_subscription(make_executor):
     (frame,) = await drain(stream.queue)
     assert frame.event == "error"
     assert frame.data["error"] == {"code": "not_found", "message": "Thing not found."}
+    assert "dropped" not in frame.data
     assert "s1" in stream.subs
 
     state["missing"] = False
@@ -293,9 +296,9 @@ async def test_unauthorized_on_refresh_closes_the_stream_with_bye(make_executor)
     assert await drain(stream.queue) == [parse_frame(BYE_FRAME)]
 
 
-async def test_close_old_connections_is_called_after_every_run(make_executor, monkeypatch):
+async def test_close_old_connections_is_called_once_after_every_pass_even_when_a_query_fails(make_executor, monkeypatch):
     calls = []
-    monkeypatch.setattr(executor_module, "close_old_connections", lambda: calls.append(threading.current_thread().name))
+    monkeypatch.setattr(batch, "close_old_connections", lambda: calls.append(threading.current_thread().name))
 
     def boom(ctx, params):
         raise RuntimeError("boom")
@@ -307,14 +310,14 @@ async def test_close_old_connections_is_called_after_every_run(make_executor, mo
 
     await executor.run_all(stream)
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert all(name != threading.main_thread().name for name in calls)
 
 
 # Language: the worker thread speaks the stream's language (tests/testapp/locale/es/django.po)
 
 
-async def test_run_one_activates_the_context_language(make_executor):
+async def test_a_pass_activates_the_context_language(make_executor):
     def named(ctx, params):
         return ThingListOut(rows=[thing(1, gettext("Thing"))])
 

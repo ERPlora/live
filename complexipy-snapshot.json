@@ -58,26 +58,6 @@
     ]
   },
   {
-    "path": "live/executor.py",
-    "file_name": "executor.py",
-    "functions": [
-      {
-        "name": "Executor::_run_subs",
-        "complexity": 30
-      }
-    ]
-  },
-  {
-    "path": "live/live_view.py",
-    "file_name": "live_view.py",
-    "functions": [
-      {
-        "name": "_LiveBody::_frames",
-        "complexity": 19
-      }
-    ]
-  },
-  {
     "path": "live/operations.py",
     "file_name": "operations.py",
     "functions": [

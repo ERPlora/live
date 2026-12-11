@@ -1,34 +1,33 @@
-"""``GET /api/live?s=…``: one Server-Sent Events stream per browser tab.
+"""``/api/live``: one Server-Sent Events stream per browser tab.
 
-The subscriptions are declared when the stream opens (``s`` = base64url JSON
-``[{id, op, params}]``); if they change, the SDK closes the stream and opens another. Frames:
-``hello {stream}`` (with ``retry: 3000``), then ``result {id, data, rev}`` or ``error {id, error}``
-per subscription, ``heartbeat`` after :data:`HEARTBEAT_EVERY` idle seconds and ``bye`` when the
-server ends the stream. A request that cannot become a stream (a Host that is no scope, no actor, a
-malformed ``s``) gets the JSON error envelope instead.
+``GET /api/live?s=…`` opens the stream with its subscriptions (``s`` = base64url JSON ``[{id, op, params}]``).
+While it stays open, ``POST /api/live`` changes them (``{token, seq, add, remove}``, ``token`` being the one its
+``hello`` gave), for the person, session and scope that opened it: the stream runs only what was added and the rest keep
+going untouched. The change may reach any process; it travels to the one holding the stream through Postgres
+(``live.stream_changes``). Frames: ``hello {stream, token}`` (with ``retry: 3000``; without ``token`` while the stream
+cannot hear its changes yet, and then the client opens it again for each change), then ``result {id, data, rev}`` or ``error {id, error}`` per subscription, ``heartbeat`` after
+:data:`HEARTBEAT_EVERY` idle seconds and ``bye`` when the server ends the stream. A request that cannot become a stream
+(a Host that is no scope, no actor, a malformed ``s``) gets the JSON error envelope instead.
 
-Every subscription runs once when the stream opens, again after an event of its ``live.py``, and
-every :data:`SAFETY_RERUN_EVERY` seconds in case a notification was lost.
+Every subscription runs once when the stream opens (or when it is added), again after an event of its ``live.py``,
+and every :data:`SAFETY_RERUN_EVERY` seconds in case a notification was lost.
 """
 
 import asyncio
 import logging
 import time
+from contextlib import aclosing
 
-import pydantic
 from asgiref.sync import sync_to_async
-from django.core.exceptions import NON_FIELD_ERRORS
 from django.http import Http404, JsonResponse, StreamingHttpResponse
 
-from live import sse
+from live import sse, stream_changes
 from live.broker import broker
-from live.context import get_builder
+from live.context import OperationContext, get_builder
 from live.database_cut import marked
 from live.errors import OperationError
-from live.executor import BYE_FRAME, Stream, Subscription, executor
-from live.live_registry import live_registry
-from live.operations import registry
-from live.sse import ERROR, HEARTBEAT, HELLO, RETRY_MS, frame, parse_subscriptions
+from live.executor import BYE_FRAME, Stream, executor
+from live.sse import HEARTBEAT, HELLO, RETRY_MS, frame, parse_change, parse_subscriptions
 
 logger = logging.getLogger(__name__)
 
@@ -39,15 +38,25 @@ clock = time.monotonic
 
 _INVALID_S_MESSAGES = {
     "invalid_subscriptions": "The s parameter must be base64url JSON [{id, op, params}] with unique ids.",
-    "too_many_subscriptions": f"A stream accepts at most {sse.MAX_SUBS} subscriptions.",
+}
+_INVALID_CHANGE = {
+    "invalid_change": (400, "A change must be JSON {token, add: [{id, op, params}], remove: [id]} with unique ids."),
+    "change_too_large": (413, f"A change carries at most {sse.MAX_CHANGE_BYTES} bytes: open the stream again."),
 }
 
 
 async def live_stream(request) -> StreamingHttpResponse | JsonResponse:
-    if request.method != "GET":
-        response = _envelope(405, "method_not_allowed", "Open a live stream with GET.")
-        response["Allow"] = "GET"
-        return response
+    if request.method == "GET":
+        return await _open(request)
+    if request.method == "POST":
+        return await _change(request)
+    response = _envelope(405, "method_not_allowed", "Open a live stream with GET and change it with POST.")
+    response["Allow"] = "GET, POST"
+    return response
+
+
+async def _context(request) -> OperationContext | JsonResponse:
+    """Who opens or changes a stream, as the project's builder reads the request; the error envelope when nobody may."""
     try:
         ctx = await sync_to_async(get_builder().from_request)(request)
     except OperationError as exc:
@@ -58,16 +67,24 @@ async def live_stream(request) -> StreamingHttpResponse | JsonResponse:
         return _envelope(404, "not_found", "Not found.")
     if ctx is None or ctx.actor is None:
         return _envelope(401, "unauthorized", "Sign in to open a live stream.")
+    return ctx
+
+
+async def _open(request) -> StreamingHttpResponse | JsonResponse:
+    ctx = await _context(request)
+    if isinstance(ctx, JsonResponse):
+        return ctx
     try:
         items = parse_subscriptions(request.GET.get("s", ""))
     except ValueError as exc:
         code = str(exc)
-        return _envelope(400, code, _INVALID_S_MESSAGES.get(code, "Invalid subscriptions."))
+        message = stream_changes.too_many_message() if code == "too_many_subscriptions" else None
+        return _envelope(400, code, message or _INVALID_S_MESSAGES.get(code, "Invalid subscriptions."))
 
     stream = Stream(ctx)
     rejected = []
     for item in items:
-        sub, error = _subscription(item)
+        sub, error = stream_changes.build(item)
         if sub is None:
             rejected.append(error)
         else:
@@ -76,6 +93,27 @@ async def live_stream(request) -> StreamingHttpResponse | JsonResponse:
     response["Cache-Control"] = "no-store"
     response["X-Accel-Buffering"] = "no"  # nginx and friends must not buffer the stream
     return response
+
+
+async def _change(request) -> JsonResponse:
+    """Change an open stream's subscriptions, for whoever opened it (the same person, session and scope): applied here
+    when this process holds the stream, else handed to the process that does through Postgres. The body is measured
+    before it is read, and the person checked before anything is sent."""
+    try:
+        change = parse_change(request.body)
+    except ValueError as exc:
+        status, message = _INVALID_CHANGE[str(exc)]
+        return _envelope(status, str(exc), message)
+    ctx = await _context(request)
+    if isinstance(ctx, JsonResponse):
+        return ctx
+    notice = stream_changes.notice(change, ctx)
+    stream = broker.stream_on(sse.stream_channel(change["token"]))
+    if stream is not None:
+        broker.change(stream, notice)
+    else:
+        await sync_to_async(stream_changes.send)(change["token"], notice)
+    return JsonResponse({}, status=202)
 
 
 class _LiveBody:
@@ -94,43 +132,48 @@ class _LiveBody:
         self._loop = asyncio.get_running_loop()
         stream = self.stream
         try:
-            yield frame(HELLO, {"stream": stream.id}, retry_ms=RETRY_MS)
+            if self._released:
+                return
+            # Its token comes only once the stream hears its own channel: no change the client sends with it is missed.
+            hello = {"stream": stream.id}
+            if await broker.register(stream):
+                hello["token"] = stream.token
+            yield frame(HELLO, hello, retry_ms=RETRY_MS)
             for rejected in self._rejected:
                 yield rejected
             if self._released:
                 return
-            await broker.register(stream)
-            # A pass (the opening one, a safety re-run) runs beside the stream: while it lasts, a heartbeat goes out
-            # every HEARTBEAT_EVERY, so a slow pass (a hub busy for a moment waits and tries again) never leaves the
-            # client's watchdog in silence; its frames follow, in order, once it ends.
-            running: asyncio.Task | None = asyncio.ensure_future(executor.run_all(stream))
-            last_full_run = clock()
-            try:
-                while True:
-                    if running is not None:
-                        done, _ = await asyncio.wait({running}, timeout=HEARTBEAT_EVERY)
-                        if done:
-                            running.result()
-                            running, last_full_run = None, clock()
-                            continue
-                        item = frame(HEARTBEAT)
-                    else:
-                        try:
-                            item = await asyncio.wait_for(stream.queue.get(), HEARTBEAT_EVERY)
-                        except TimeoutError:
-                            item = frame(HEARTBEAT)
+            async with aclosing(self._served()) as frames:
+                async for item in frames:
                     yield item
-                    if item == BYE_FRAME:
-                        return
-                    if running is None and clock() - last_full_run >= SAFETY_RERUN_EVERY:
-                        running = asyncio.ensure_future(executor.run_all(stream))
-            finally:
-                if running is not None and not running.done():
-                    running.cancel()
         finally:
             # A disconnect cancels the response task, so the CancelledError lands here: nothing
             # may be yielded any more, only released.
             self._release()
+
+    async def _served(self):
+        """The frames of the open stream, up to a ``bye``.
+
+        A pass (the opening one, a safety re-run) runs beside the stream: while it lasts, a heartbeat goes out every
+        HEARTBEAT_EVERY, so a slow pass (a hub busy for a moment waits and tries again) never leaves the client's
+        watchdog in silence; its frames follow, in order, once it ends."""
+        stream = self.stream
+        running: asyncio.Task | None = asyncio.ensure_future(executor.run_all(stream))
+        last_full_run = clock()
+        try:
+            while True:
+                if running is not None and await _ended(running):
+                    running, last_full_run = None, clock()
+                    continue
+                item = frame(HEARTBEAT) if running is not None else await _next_or_heartbeat(stream)
+                yield item
+                if item == BYE_FRAME:
+                    return
+                if running is None and clock() - last_full_run >= SAFETY_RERUN_EVERY:
+                    running = asyncio.ensure_future(executor.run_all(stream))
+        finally:
+            if running is not None and not running.done():
+                running.cancel()
 
     def close(self) -> None:
         """Release the stream; Django may call this from a worker thread."""
@@ -153,28 +196,19 @@ class _LiveBody:
         executor.forget(self.stream)
 
 
-def _subscription(item: dict) -> tuple[Subscription | None, bytes | None]:
-    sub_id, op_name = item["id"], item["op"]
-    op = registry.get(op_name)
-    if op is None:
-        return None, _error_frame(sub_id, "unknown_operation", f"Unknown operation {op_name!r}.")
-    if op.kind != "query" or not live_registry.is_subscribable(op_name):
-        return None, _error_frame(sub_id, "not_subscribable", f"{op_name} is not a live query.")
+async def _ended(running: asyncio.Task) -> bool:
+    """Whether the pass ``running`` ends within a heartbeat's wait (its failure raised here)."""
+    done, _ = await asyncio.wait({running}, timeout=HEARTBEAT_EVERY)
+    if done:
+        running.result()
+    return bool(done)
+
+
+async def _next_or_heartbeat(stream: Stream) -> bytes:
     try:
-        params = op.input.model_validate(item["params"])
-    except pydantic.ValidationError as exc:
-        fields = {}
-        for error in exc.errors():
-            fields.setdefault(".".join(str(part) for part in error["loc"]) or NON_FIELD_ERRORS, error["msg"])
-        return None, _error_frame(sub_id, "invalid_payload", "Invalid parameters.", fields=fields)
-    return Subscription(id=sub_id, op=op, params=params), None
-
-
-def _error_frame(sub_id: str, code: str, message: str, *, fields: dict[str, str] | None = None) -> bytes:
-    error = {"code": code, "message": message}
-    if fields:
-        error["fields"] = fields
-    return frame(ERROR, {"id": sub_id, "error": error})
+        return await asyncio.wait_for(stream.queue.get(), HEARTBEAT_EVERY)
+    except TimeoutError:
+        return frame(HEARTBEAT)
 
 
 def _envelope(status: int, code: str, message: str) -> JsonResponse:
