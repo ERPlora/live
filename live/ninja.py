@@ -138,6 +138,8 @@ FIELD_MESSAGES = {
 }
 # Types whose message is the app's own: the exception a validator raised (``ctx["error"]``).
 _VALIDATOR_ERRORS = frozenset({"value_error", "assertion_error"})
+# The minimum length of a text, bytes, a list, a set, a mapping or a secret: at 1, the value was left empty.
+_TOO_SHORT = frozenset({"string_too_short", "bytes_too_short", "too_short"})
 
 
 # --- Calling the operation ----------------------------------------------------------------------
@@ -323,8 +325,8 @@ def field_message(error: dict) -> str:
     """The message of one pydantic ``error`` in the request's language (``FIELD_MESSAGES``)."""
     kind = error.get("type")
     ctx = error.get("ctx") or {}
-    if kind == "string_too_short" and ctx.get("min_length") == 1:
-        # A required text left empty is a missing value to whoever typed it, as Django's forms word it.
+    if kind in _TOO_SHORT and ctx.get("min_length") == 1:
+        # A required value left empty is a missing value to whoever typed it, as Django's forms word it.
         kind = "missing"
     if kind in _VALIDATOR_ERRORS:
         # A validator's exception is in ``ctx``; a custom error that reuses the type has only its ``msg``.
