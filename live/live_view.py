@@ -78,7 +78,7 @@ async def _open(request) -> StreamingHttpResponse | JsonResponse:
         items = parse_subscriptions(request.GET.get("s", ""))
     except ValueError as exc:
         code = str(exc)
-        message = stream_changes.too_many_message() if code == "too_many_subscriptions" else None
+        message = stream_changes.too_many_message(ctx.language) if code == "too_many_subscriptions" else None
         return _envelope(400, code, message or _INVALID_S_MESSAGES.get(code, "Invalid subscriptions."))
 
     stream = Stream(ctx)
