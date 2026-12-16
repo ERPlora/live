@@ -1,6 +1,7 @@
 """``/api/live``: one SSE stream per tab, its frames, its errors and its scope isolation."""
 
 import asyncio
+import dataclasses
 import json
 import re
 
@@ -320,6 +321,30 @@ async def test_bad_s_param_is_400(client, s, code):
     assert not response.streaming
     assert json.loads(response.content)["error"]["code"] == code
     assert broker.channel_count() == 0
+
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        ("en", "There is too much open at once to keep it up to date. Reload the page."),
+        ("es", "Hay demasiado abierto a la vez para tenerlo al día. Recarga la página."),
+    ],
+)
+async def test_too_many_subscriptions_at_the_door_tell_the_person_what_to_do_in_their_language(
+    client, monkeypatch, language, message
+):
+    from_request = LiveTestContextBuilder.from_request
+    monkeypatch.setattr(
+        LiveTestContextBuilder,
+        "from_request",
+        lambda self, request: dataclasses.replace(from_request(self, request), language=language),
+    )
+    subs = [{"id": f"s{i}", "op": "testapp.thing.list", "params": {}} for i in range(51)]
+
+    response = await client.get("/api/live", {"s": encode_subs(subs)}, headers=headers_for())
+
+    assert response.status_code == 400
+    assert json.loads(response.content)["error"] == {"code": "too_many_subscriptions", "message": message}
 
 
 async def test_a_stream_refused_at_the_door_has_reached_its_client(client, monkeypatch):

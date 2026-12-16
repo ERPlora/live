@@ -15,6 +15,7 @@ from hashlib import blake2b
 
 import pydantic
 from django.core.exceptions import NON_FIELD_ERRORS
+from django.utils.translation import gettext, override
 
 from live import outbox, sse
 from live.context import OperationContext
@@ -48,8 +49,10 @@ def build(item: dict) -> tuple[Subscription | None, bytes | None]:
     return Subscription(id=sub_id, op=op, params=params), None
 
 
-def too_many_message() -> str:
-    return f"A stream accepts at most {sse.MAX_SUBS} subscriptions."
+def too_many_message(language: str) -> str:
+    """What a person reads when a stream would follow more than :data:`live.sse.MAX_SUBS` subscriptions."""
+    with override(language):
+        return gettext("There is too much open at once to keep it up to date. Reload the page.")
 
 
 def error_frame(sub_id: str, code: str, message: str, *, fields: dict[str, str] | None = None) -> bytes:
@@ -120,7 +123,7 @@ def _remove(stream: Stream, sub_id: str) -> None:
 def _add(stream: Stream, item: dict) -> Subscription | None:
     sub, error = build(item)
     if sub is not None and sub.id not in stream.subs and len(stream.subs) >= sse.MAX_SUBS:
-        sub, error = None, error_frame(item["id"], "too_many_subscriptions", too_many_message())
+        sub, error = None, error_frame(item["id"], "too_many_subscriptions", too_many_message(stream.ctx.language))
     if sub is None:
         stream.put(error)
         return None

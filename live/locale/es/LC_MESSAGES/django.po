@@ -253,6 +253,10 @@ msgid ""
 msgstr ""
 "Hay demasiado para mostrar de una vez. Acótalo con una búsqueda o un filtro."
 
+#: stream_changes.py
+msgid "There is too much open at once to keep it up to date. Reload the page."
+msgstr "Hay demasiado abierto a la vez para tenerlo al día. Recarga la página."
+
 #: live/database_cut.py
 msgid "ERPlora will be back in a moment: try again in a few seconds."
 msgstr "ERPlora vuelve en un momento: inténtalo de nuevo en unos segundos."

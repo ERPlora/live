@@ -7,6 +7,7 @@ import itertools
 import json
 import re
 from collections import defaultdict
+from dataclasses import replace
 
 import pytest
 from django.db import connections
@@ -192,6 +193,29 @@ async def test_an_added_subscription_past_the_limit_is_refused(client, readers, 
     assert (frame.event, frame.data["id"], frame.data["error"]["code"]) == ("error", "more", "too_many_subscriptions")
     (stream,) = broker.streams_for("live_host_a")
     assert set(stream.subs) == {"list"}
+
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        ("en", "There is too much open at once to keep it up to date. Reload the page."),
+        ("es", "Hay demasiado abierto a la vez para tenerlo al día. Recarga la página."),
+    ],
+)
+async def test_a_subscription_past_the_limit_tells_the_person_what_to_do_in_their_language(
+    client, readers, monkeypatch, language, message
+):
+    monkeypatch.setattr(sse, "MAX_SUBS", 1)
+    from_request = LiveTestContextBuilder.from_request
+    monkeypatch.setattr(
+        LiveTestContextBuilder, "from_request", lambda self, request: replace(from_request(self, request), language=language)
+    )
+    reader, token = await open_with_token(client, readers, [LIST])
+
+    await post_change(client, token, add=[listing("more", 1)])
+
+    frame = await reader.next_data_frame()
+    assert frame.data["error"] == {"code": "too_many_subscriptions", "message": message}
 
 
 async def test_a_change_runs_its_new_subscriptions_with_the_context_read_once(client, readers):
