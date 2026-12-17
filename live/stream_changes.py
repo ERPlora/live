@@ -21,6 +21,7 @@ from live import outbox, sse
 from live.context import OperationContext
 from live.executor import Stream, Subscription
 from live.live_registry import live_registry
+from live.ninja import field_message
 from live.operations import registry
 from live.sse import ERROR, frame
 
@@ -44,7 +45,7 @@ def build(item: dict) -> tuple[Subscription | None, bytes | None]:
     except pydantic.ValidationError as exc:
         fields = {}
         for error in exc.errors():
-            fields.setdefault(".".join(str(part) for part in error["loc"]) or NON_FIELD_ERRORS, error["msg"])
+            fields.setdefault(".".join(str(part) for part in error["loc"]) or NON_FIELD_ERRORS, field_message(error))
         return None, error_frame(sub_id, "invalid_payload", "Invalid parameters.", fields=fields)
     return Subscription(id=sub_id, op=op, params=params), None
 
