@@ -101,7 +101,9 @@ class ViteManifest:
     def entry(self, key: str) -> EntryAssets:
         """The entry's file, the chunks it imports (transitively) and all their CSS.
 
-        Lazily imported chunks (``dynamicImports``) are left to the browser: one chunk per page.
+        The CSS of what a chunk imports comes before its own, as the dev server applies it and Vite links it in its own
+        HTML: a rule of the entry wins a tie with one of a stylesheet it imports. Lazily imported chunks
+        (``dynamicImports``) are left to the browser: one chunk per page.
         """
         if key not in self.chunks:
             raise ImproperlyConfigured(f"Entry {key!r} is not in the Vite manifest at {self.path}.")
@@ -116,11 +118,11 @@ class ViteManifest:
             chunk = self.chunks[chunk_key]
             if not is_entry:
                 preload.append(chunk["file"])
+            for imported in chunk.get("imports", []):
+                visit(imported, is_entry=False)
             for href in chunk.get("css", []):
                 if href not in css:
                     css.append(href)
-            for imported in chunk.get("imports", []):
-                visit(imported, is_entry=False)
 
         visit(key, is_entry=True)
         return EntryAssets(js=self.chunks[key]["file"], css=css, preload=preload)

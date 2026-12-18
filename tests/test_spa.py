@@ -82,9 +82,32 @@ class TestViteManifest:
 
         assert manifest.entry("frontend/main.ts") == spa.EntryAssets(
             js="assets/main-4f2a9c1b.js",
-            css=["assets/main-0b1c2d3e.css", "assets/vendor-aa11bb22.css"],
+            css=["assets/vendor-aa11bb22.css", "assets/main-0b1c2d3e.css"],
             preload=["assets/vendor-77aa01cd.js", "assets/ionic-1a2b3c4d.js"],
         )
+
+    def test_the_css_of_what_an_entry_imports_comes_before_its_own(self, tmp_path):
+        # As the dev server applies it, and as Vite links it in its own HTML: a stylesheet the entry imports first
+        # (Bootstrap, in a chunk another entry shares) comes first, so the entry's own rules win the ties.
+        shared = {
+            "frontend/page.ts": {
+                "file": "assets/page-1.js",
+                "isEntry": True,
+                "imports": ["_mode-2.js", "_icons-3.js"],
+                "css": ["assets/page-1.css"],
+            },
+            "_mode-2.js": {"file": "assets/mode-2.js", "imports": ["_base-4.js"], "css": ["assets/mode-2.css"]},
+            "_icons-3.js": {"file": "assets/icons-3.js", "imports": ["_base-4.js"], "css": ["assets/icons-3.css"]},
+            "_base-4.js": {"file": "assets/base-4.js", "css": ["assets/base-4.css"]},
+        }
+        manifest = spa.ViteManifest.load(write_manifest(tmp_path / "manifest.json", shared))
+
+        assert manifest.entry("frontend/page.ts").css == [
+            "assets/base-4.css",
+            "assets/mode-2.css",
+            "assets/icons-3.css",
+            "assets/page-1.css",
+        ]
 
     def test_lazy_pages_are_neither_preloaded_nor_linked(self, tmp_path):
         assets = spa.ViteManifest.load(
@@ -144,8 +167,8 @@ class TestAssets:
         assert spa.spa_assets(rf.get("/")) == {
             "scripts": ["/static/spa/assets/main-4f2a9c1b.js"],
             "css": [
-                "/static/spa/assets/main-0b1c2d3e.css",
                 "/static/spa/assets/vendor-aa11bb22.css",
+                "/static/spa/assets/main-0b1c2d3e.css",
             ],
             "preload": [
                 "/static/spa/assets/vendor-77aa01cd.js",
