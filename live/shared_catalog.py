@@ -34,6 +34,8 @@ class AbstractApp(models.Model):
     # The app's YouTube video id by language (its Help.videos). db_default: the SaaS adds the column before the Hub that
     # writes it, and the running Hub still inserts its apps without it.
     videos = models.JSONField(default=dict, db_default={})
+    # The short videos of each of its tasks (its Help.flow_videos), by flow id and then by language. db_default, as videos.
+    flow_videos = models.JSONField(default=dict, db_default={})
 
     class Meta:
         abstract = True

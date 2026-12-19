@@ -286,8 +286,9 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
   `App`) y las tablas citadas `APP_TABLE` y `APP_DOC_TABLE`. El SaaS los concreta como dueño
   (`apps/` del SaaS, con la restricción `shared_app_doc_app_lang_unique` y sus migraciones) y el Hub
   como espejo `managed = False` (`shared/` del Hub). `shared.app` lleva también `videos`, el vídeo de
-  YouTube de la app por idioma (su `Help.videos`), que la ficha pública de la app enseña, y `shared.app_doc`, el
-  `custom_data` de `UUIDModel`. Cambiar una
+  YouTube de la app por idioma (su `Help.videos`), que la ficha pública de la app enseña, y `flow_videos`, los
+  vídeos cortos de cada tarea por id de flujo y por idioma (su `Help.flow_videos`), que su documentación pública
+  enseña junto a cada tarea; y `shared.app_doc`, el `custom_data` de `UUIDModel`. Cambiar una
   columna es expand/contract entre los dos repos: una nueva lleva `db_default`, porque el SaaS la migra
   antes de que se despliegue el Hub que la escribe; `tests/test_shared_catalog.py` fija las columnas.
 - **`live.markdown.render_markdown(text, *, image_base="")`**: markdown a HTML limpio (`markdown` +
