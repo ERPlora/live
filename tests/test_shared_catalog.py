@@ -41,6 +41,7 @@ APP_COLUMNS = [
     ("hub_version", "varchar(64)", False),
     ("registered_at", "timestamp with time zone", False),
     ("videos", "jsonb", False),
+    ("flow_videos", "jsonb", False),
 ]
 
 #: (column, Postgres type, null) of shared.app_doc, in column order.
@@ -138,6 +139,22 @@ def test_videos_default_to_a_new_empty_dict(concrete):
 def test_a_hub_that_does_not_know_the_videos_still_writes_its_apps():
     """The SaaS adds the column before the Hub that fills it: until then the database gives its default."""
     field = AbstractApp._meta.get_field("videos")
+
+    assert field.has_db_default()
+    assert field.db_default == {}
+
+
+def test_flow_videos_default_to_a_new_empty_dict(concrete):
+    app, _doc = concrete["testapp"]
+    first, second = app(), app()
+
+    assert first.flow_videos == {}
+    assert first.flow_videos is not second.flow_videos
+
+
+def test_a_hub_that_does_not_know_the_flow_videos_still_writes_its_apps():
+    """The SaaS adds the column before the Hub that fills it: until then the database gives its default."""
+    field = AbstractApp._meta.get_field("flow_videos")
 
     assert field.has_db_default()
     assert field.db_default == {}
