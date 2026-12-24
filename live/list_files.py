@@ -21,6 +21,7 @@ from django.utils import translation
 from django.utils.translation import pgettext_lazy
 
 from live import pdf
+from live.list_columns import Printed, kept_whole
 
 YES = pgettext_lazy("list file", "Yes")
 NO = pgettext_lazy("list file", "No")
@@ -192,16 +193,23 @@ def pdf_file(table: Table) -> bytes:
 def pdf_page(table: Table) -> str:
     """The HTML page ``pdf_file`` prints: the title, its lines and the table, each cell in the project's words."""
     writing = table.writing
+    landscape = len(table.columns) > PORTRAIT_COLUMNS
     with translation.override(writing.language):
+        cells = [[_printed(value, writing) for value in row] for row in table.rows]
+        headers = [Printed(column, figure=_figures(table.rows, at)) for at, column in enumerate(table.columns)]
+        whole = kept_whole(headers, cells, landscape=landscape)
         return render_to_string(
             PDF_PAGE,
             {
                 "language": writing.language,
                 "title": table.title,
                 "lines": table.lines,
-                "landscape": len(table.columns) > PORTRAIT_COLUMNS,
-                "columns": [{"text": column, "number": _figures(table.rows, at)} for at, column in enumerate(table.columns)],
-                "rows": [[_pdf_cell(value, writing) for value in row] for row in table.rows],
+                "landscape": landscape,
+                "columns": [{"text": header.text, "number": header.figure} for header in headers],
+                "rows": [
+                    [{"text": cell.text, "look": cell.look(whole=kept)} for cell, kept in zip(row, whole, strict=True)]
+                    for row in cells
+                ],
             },
         )
 
@@ -216,8 +224,8 @@ def _is_figure(value: Cell) -> bool:
     return isinstance(value, Money | int | float | Decimal) and not isinstance(value, bool)
 
 
-def _pdf_cell(value: Cell, writing: Writing) -> dict:
-    return {"text": _pdf_text(value, writing), "number": _is_figure(value)}
+def _printed(value: Cell, writing: Writing) -> Printed:
+    return Printed(_pdf_text(value, writing), figure=_is_figure(value), moment=isinstance(value, dt.date | dt.time))
 
 
 def _pdf_text(value: Cell, writing: Writing) -> str:
