@@ -14,7 +14,7 @@
 {% for line in lines %}<p class="meta">{{ line }}</p>{% endfor %}
 <table>
   <thead><tr>{% for column in columns %}<th{% if column.number %} class="num"{% endif %}>{{ column.text }}</th>{% endfor %}</tr></thead>
-  <tbody>{% for row in rows %}<tr>{% for cell in row %}<td{% if cell.number %} class="num"{% endif %}>{{ cell.text }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  <tbody>{% for row in rows %}<tr>{% for cell in row %}<td{% if cell.look %} class="{{ cell.look }}"{% endif %}>{{ cell.text }}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table>
 </body>
 </html>

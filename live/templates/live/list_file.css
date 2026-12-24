@@ -12,3 +12,6 @@ tr { break-inside: avoid; }
 th { text-align: left; font-size: 9px; color: #6b6b6b; border-bottom: 1.5px solid #1c1b18; padding: 1mm 1.5mm; }
 td { border-bottom: 1px solid #d9d6cf; padding: 1mm 1.5mm; vertical-align: top; overflow-wrap: anywhere; }
 .num { text-align: right; white-space: nowrap; }
+/* A column with room for its words (live/list_columns.py): none is cut, and a day stays in one line. */
+.whole { overflow-wrap: break-word; }
+.line { white-space: nowrap; }
