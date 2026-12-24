@@ -304,7 +304,8 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
   céntimos de su moneda), día, momento, hora o sí/no. El CSV sale con la marca BOM que Excel necesita y con un
   apóstrofo delante de lo que una hoja de cálculo ejecutaría como fórmula (`text_cell`); el Excel (XlsxWriter) guarda
   las cifras como cifras y los días como días, con la cabecera fija; el PDF es una tabla A4 (apaisada a partir de
-  ocho columnas) que repite sus cabeceras en cada página. `file_name` y `sheet_name` dejan un texto como nombre de
+  ocho columnas) que repite sus cabeceras en cada página y nunca se sale de ella: un número, un estado o un día van
+  enteros mientras quepan, y si no caben todos se parten las palabras más largas (`live.list_columns`). `file_name` y `sheet_name` dejan un texto como nombre de
   fichero y de hoja válidos.
 - **Lo que dice en palabras es del proyecto** (`Writing`): las unidades de un importe, cómo se escribe un importe,
   una cifra y un momento, y el formato de Excel de un importe. El Hub los escribe como CLDR, en la moneda del
