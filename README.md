@@ -305,13 +305,15 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
   apóstrofo delante de lo que una hoja de cálculo ejecutaría como fórmula (`text_cell`); el Excel (XlsxWriter) guarda
   las cifras como cifras y los días como días, con la cabecera fija; el PDF es una tabla A4 (apaisada a partir de
   ocho columnas) que repite sus cabeceras en cada página y nunca se sale de ella: un número, un estado o un día van
-  enteros mientras quepan, y si no caben todos se parten las palabras más largas (`live.list_columns`). `file_name` y `sheet_name` dejan un texto como nombre de
+  enteros mientras quepan, y si no caben todos se parten las palabras más largas (`live.list_columns`). Lo que ocupa
+  cada texto se mide con la letra del propio PDF (`live.pdf.character_widths`), no se calcula por número de letras. `file_name` y `sheet_name` dejan un texto como nombre de
   fichero y de hoja válidos.
 - **Lo que dice en palabras es del proyecto** (`Writing`): las unidades de un importe, cómo se escribe un importe,
   una cifra y un momento, y el formato de Excel de un importe. El Hub los escribe como CLDR, en la moneda del
   negocio; el panel pondrá los suyos. Sí y No van traducidos en el catálogo de `live`.
 - **`live.pdf.render_pdf(html, stylesheets=…)`** imprime una página entera con WeasyPrint sin salir a la red: solo
-  acepta imágenes `data:`. Es la única biblioteca de PDF de los dos proyectos para lo que se diseña como página
+  acepta imágenes `data:`. `live.pdf.character_widths(caracteres, stylesheets=…)` dice cuántos milímetros ocupa cada
+  carácter con esa hoja de estilo, medido en una página de WeasyPrint. Es la única biblioteca de PDF de los dos proyectos para lo que se diseña como página
   (facturas, informes, listas); el proyecto que imprime instala Pango y HarfBuzz en su imagen, y sin ellos todo lo
   demás sigue funcionando porque WeasyPrint solo se carga al pedir un PDF.
 

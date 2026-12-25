@@ -1,6 +1,6 @@
-"""A whole HTML page as PDF: WeasyPrint prints it offline. It holds the transaction its caller has open, if any, while it
-prints (a moment for a short invoice, a second or more for a very long one): what prints many, or before a wait, reads
-first and prints outside it.
+"""A whole HTML page as PDF: WeasyPrint prints it offline, and says how wide a character prints with a stylesheet. It
+holds the transaction its caller has open, if any, while it prints (a moment for a short invoice, a second or more for a
+very long one): what prints many, or before a wait, reads first and prints outside it.
 
 Nothing outside the page is fetched: a page carries its styles inline, or they come with it as stylesheets, and its
 images as ``data:`` URIs, so the fetcher allows ``data:`` alone and a URL among the texts it prints never makes the server
@@ -11,9 +11,14 @@ directories are offered to the loader (its ``ctypes.util.find_library`` reads th
 
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from html import escape
 
 HOMEBREW_LIBRARIES = ("/opt/homebrew/lib", "/usr/local/lib")
+#: WeasyPrint lays a page out in CSS pixels, 96 to the inch.
+PIXELS_PER_MILLIMETRE = 96 / 25.4
+#: Each character measured on a line of its own, a space too.
+MEASURED_LINE = "p { margin: 0; white-space: pre; }"
 
 
 def _weasyprint():
@@ -38,3 +43,22 @@ def render_pdf(html: str, *, stylesheets: Sequence[str] = ()) -> bytes:
     fetcher = page_fetcher()
     sheets = [weasyprint.CSS(string=sheet, url_fetcher=fetcher) for sheet in stylesheets]
     return weasyprint.HTML(string=html, url_fetcher=fetcher).write_pdf(stylesheets=sheets)
+
+
+def character_widths(characters: Iterable[str], *, stylesheets: Sequence[str] = ()) -> dict[str, float]:
+    """How wide each of ``characters`` prints with the CSS of ``stylesheets``, in millimetres: each one is laid out on a
+    line of its own between two anchors, and WeasyPrint says where each anchor is (``Page.anchors``)."""
+    weasyprint = _weasyprint()
+    fetcher = page_fetcher()
+    measured = sorted(set(characters))
+    lines = "".join(
+        f'<p><span id="from-{at}"></span>{escape(character)}<span id="to-{at}"></span></p>'
+        for at, character in enumerate(measured)
+    )
+    sheets = [weasyprint.CSS(string=sheet, url_fetcher=fetcher) for sheet in [*stylesheets, MEASURED_LINE]]
+    pages = weasyprint.HTML(string=f"<html><body>{lines}</body></html>", url_fetcher=fetcher).render(stylesheets=sheets)
+    places = {anchor: place for page in pages.pages for anchor, place in page.anchors.items()}
+    return {
+        character: (places[f"to-{at}"][0] - places[f"from-{at}"][0]) / PIXELS_PER_MILLIMETRE
+        for at, character in enumerate(measured)
+    }
