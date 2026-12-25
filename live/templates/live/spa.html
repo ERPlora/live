@@ -5,6 +5,7 @@
   <meta name="viewport" content="{{ viewport }}">
   <meta name="color-scheme" content="light dark">
   <title>{{ title }}</title>
+  {% include "live/start_guard.html" %}
 {% for icon in icons %}  <link rel="{{ icon.rel }}" href="{{ icon.href }}"{% if icon.sizes %} sizes="{{ icon.sizes }}"{% endif %}>
 {% endfor %}{% for href in assets.css %}  <link rel="stylesheet" href="{{ href }}">
 {% endfor %}{% for href in assets.preload %}  <link rel="modulepreload" href="{{ href }}" nonce="{{ csp_nonce }}">

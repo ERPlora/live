@@ -286,3 +286,15 @@ msgstr "Sí"
 msgctxt "list file"
 msgid "No"
 msgstr "No"
+
+#: live/templates/live/start_guard.html
+msgid ""
+"ERPlora could not load. It may be updating, or the connection may have "
+"dropped: try again in a moment."
+msgstr ""
+"ERPlora no ha podido cargar. Puede que se esté actualizando o que se haya "
+"cortado la conexión: vuelve a intentarlo en un momento."
+
+#: live/templates/live/start_guard.html
+msgid "Retry"
+msgstr "Reintentar"

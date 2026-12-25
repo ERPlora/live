@@ -8,6 +8,7 @@ modulepreload without that nonce is a blank page.
 import json
 import os
 import re
+from pathlib import Path
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
@@ -324,8 +325,8 @@ class TestRenderedShell:
         html = response.content.decode()
         tags = _SCRIPT_TAG.findall(html) + _PRELOAD_TAG.findall(html)
 
-        assert len(_SCRIPT_TAG.findall(html)) == 3, (
-            "spa-config, session-me and the entry"
+        assert len(_SCRIPT_TAG.findall(html)) == 4, (
+            "the start guard, spa-config, session-me and the entry"
         )
         assert len(_PRELOAD_TAG.findall(html)) == 2
         for tag in tags:
@@ -473,6 +474,78 @@ class TestRenderedShell:
     def test_a_missing_build_is_a_configuration_error(self, client):
         with pytest.raises(ImproperlyConfigured, match="pnpm --filter"):
             client.get("/spa/")
+
+
+_GUARD_TAG = re.compile(r"<script\b[^>]*\bdata-base=[^>]*>", re.IGNORECASE)
+_STYLESHEET_HREF = re.compile(r'<link rel="stylesheet" href="([^"]+)">')
+STOPPED_LOADING = {
+    "en": "ERPlora could not load. It may be updating, or the connection may have dropped: try again in a moment.",
+    "es": (
+        "ERPlora no ha podido cargar. Puede que se esté actualizando o que se haya cortado la conexión: "
+        "vuelve a intentarlo en un momento."
+    ),
+}
+RETRY = {"en": "Retry", "es": "Reintentar"}
+
+
+def guard_tag(html: str) -> str:
+    tags = _GUARD_TAG.findall(html)
+    assert len(tags) == 1, f"one start guard, found {len(tags)}"
+    return tags[0]
+
+
+def attribute(tag: str, name: str) -> str:
+    found = re.search(rf'\b{name}="([^"]*)"', tag)
+    assert found, f"{name} missing from {tag}"
+    return found.group(1)
+
+
+class TestStartGuard:
+    """While a new version rolls out, the page may be asked of one server and its files of another that lacks them:
+    a file of the page's own start that does not arrive leaves it blank. The guard runs before any of them."""
+
+    def test_the_guard_is_the_first_script_and_carries_the_nonce(self, client, manifest_path):
+        response = client.get("/spa/")
+        html = response.content.decode()
+        tag = guard_tag(html)
+
+        assert _SCRIPT_TAG.search(html).group(0) == tag
+        assert attribute(tag, "nonce") == header_nonce(response)
+
+    def test_the_guard_comes_before_every_file_of_the_build(self, client, manifest_path):
+        html = client.get("/spa/").content.decode()
+        guard_at = html.index(guard_tag(html))
+
+        for file in ("/static/spa/assets/main-0b1c2d3e.css", "/static/spa/assets/vendor-77aa01cd.js", "/static/spa/assets/main-4f2a9c1b.js"):
+            assert guard_at < html.index(file), f"{file} is linked before the guard"
+
+    def test_the_guard_names_where_the_build_is_served_from(self, client, manifest_path, settings):
+        settings.STATIC_URL = "/assets/"
+
+        assert attribute(guard_tag(client.get("/spa/").content.decode()), "data-base") == "/assets/spa/"
+
+    def test_the_guard_watches_the_dev_server_files_too(self, client, settings):
+        settings.DEBUG = True
+
+        assert attribute(guard_tag(client.get("/spa/").content.decode()), "data-base") == "/static/spa/"
+
+    @pytest.mark.parametrize("language", ["en", "es"])
+    def test_the_notice_says_it_in_the_language_of_the_page(self, client, manifest_path, settings, language):
+        settings.LANGUAGE_CODE = language
+        tag = guard_tag(client.get("/spa/").content.decode())
+
+        assert attribute(tag, "data-failed") == STOPPED_LOADING[language]
+        assert attribute(tag, "data-retry") == RETRY[language]
+
+    def test_the_notice_has_its_own_sheet_before_the_build(self, client, manifest_path):
+        html = client.get("/spa/").content.decode()
+
+        assert _STYLESHEET_HREF.findall(html)[0] == "/static/live/start-guard.css"
+
+    def test_the_sheet_ships_with_the_package(self):
+        sheet = Path(spa.__file__).parent / "static" / "live" / "start-guard.css"
+
+        assert ".live-start-failed" in sheet.read_text(encoding="utf-8")
 
 
 def with_icons(settings, icons):

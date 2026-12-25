@@ -1,0 +1,34 @@
+/* The notice of live/start_guard.html. The build's stylesheet may be one of the files that did not load, so it stands on
+   its own, and takes the theme's colours and letters when they did load. */
+.live-start-failed {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  padding: 1.5rem;
+  background: var(--ion-background-color, Canvas);
+  color: var(--ion-text-color, CanvasText);
+  font: 1rem/1.5 var(--ion-font-family, system-ui, sans-serif);
+  text-align: center;
+}
+
+.live-start-failed p {
+  margin: 0;
+  max-width: 32rem;
+}
+
+.live-start-failed button {
+  min-height: 44px;
+  padding: 0.625rem 1.5rem;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ion-color-primary, #006f9e);
+  color: var(--ion-color-primary-contrast, #fff);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
