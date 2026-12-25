@@ -61,6 +61,22 @@ def test_a_number_a_state_and_a_day_read_in_one_piece(whole):
     assert fits(document)
 
 
+def test_a_number_reads_in_one_piece_beside_a_large_amount_and_a_long_state():
+    customer = "Consultoría Martínez y Asociados SL"
+    columns = ["Número", "Cliente", "Total", "Estado", "Fecha", "Tipo", "Sustituye a"]
+
+    document = printed(
+        columns,
+        ["Q9Z78T-2026-000003", customer, Money(14938270, "EUR"), "Emitida", DAY, "Factura", None],
+        ["Q9Z78T-2026-000005", customer, Money(3850, "EUR"), "Cancelada", DAY, "Factura", None],
+        ["R4KX2P-2026-000001", customer, Money(-3850, "EUR"), "Emitida", DAY, "Rectificativa", None],
+        ["Q9Z78T-2026-000006", customer, None, "Emitida", DAY, "Factura", "TQ7M3N-2026-000001"],
+    )
+
+    assert "TQ7M3N-2026-000001" in text(document)
+    assert fits(document)
+
+
 def test_a_word_too_long_for_the_page_is_cut_and_stays_inside_it():
     address = "https://example.com/" + "a" * 200
 
@@ -112,24 +128,34 @@ def test_the_room_of_an_amount_is_never_given_to_another_column():
 
 
 def whole(headers: list[Printed], words: list[int], landscape: bool = False) -> list[bool]:
-    """What is decided for a list with one row, whose cells are words of these many characters."""
-    return kept_whole(headers, [[Printed("a" * length) for length in words]], landscape=landscape)
+    """What is decided for a list with one row, whose cells are words of these many millimetres: a letter of one."""
+    return kept_whole(headers, [[Printed("a" * length) for length in words]], landscape=landscape, width=len)
 
 
 def test_the_header_of_an_amount_takes_its_room_in_one_line():
     texts, title = [Printed("Número"), Printed("Tique")], "Base imponible sin IVA " * 2
 
-    assert whole([*texts, Printed(title)], [30, 30, 0])[:2] == [True, True]
-    assert whole([*texts, Printed(title, figure=True)], [30, 30, 0])[:2] == [True, False]
+    assert whole([*texts, Printed(title)], [75, 75, 0])[:2] == [True, True]
+    assert whole([*texts, Printed(title, figure=True)], [75, 75, 0])[:2] == [True, False]
 
 
 def test_a_landscape_page_has_room_for_more_whole_words():
     headers = [Printed("Col")] * 8
 
-    assert whole(headers, [16] * 8, landscape=True) == [True] * 8
-    assert not all(whole(headers, [16] * 8))
+    assert whole(headers, [29] * 8, landscape=True) == [True] * 8
+    assert not all(whole(headers, [29] * 8))
 
 
 def test_the_space_at_the_sides_of_each_cell_is_counted():
-    assert whole([Printed("Col")] * 2, [50, 50]) == [True, True]
-    assert whole([Printed("Col")] * 2, [51, 51]) == [True, False]
+    assert whole([Printed("Col")] * 2, [90, 90]) == [True, True]
+    assert whole([Printed("Col")] * 2, [91, 91]) == [True, False]
+
+
+def test_a_word_takes_the_room_its_letters_print_in_not_their_count():
+    headers, narrow = [Printed("Col")] * 2, Printed("i" * 60)
+
+    def width(text: str) -> float:
+        return sum(2 if letter == "W" else 1 for letter in text)
+
+    assert kept_whole(headers, [[narrow, Printed("W" * 55)]], landscape=False, width=width) == [True, True]
+    assert kept_whole(headers, [[narrow, Printed("W" * 61)]], landscape=False, width=width) == [True, False]

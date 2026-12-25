@@ -11,6 +11,7 @@ import csv
 import datetime as dt
 import io
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
@@ -197,7 +198,7 @@ def pdf_page(table: Table) -> str:
     with translation.override(writing.language):
         cells = [[_printed(value, writing) for value in row] for row in table.rows]
         headers = [Printed(column, figure=_figures(table.rows, at)) for at, column in enumerate(table.columns)]
-        whole = kept_whole(headers, cells, landscape=landscape)
+        whole = kept_whole(headers, cells, landscape=landscape, width=_measured(headers, *cells))
         return render_to_string(
             PDF_PAGE,
             {
@@ -212,6 +213,15 @@ def pdf_page(table: Table) -> str:
                 ],
             },
         )
+
+
+def _measured(*lines: list[Printed]) -> Callable[[str], float]:
+    """The millimetres a text of these lines prints in, with the letters of the PDF's stylesheet."""
+    widths = pdf.character_widths(
+        {character for line in lines for printed in line for character in printed.shown},
+        stylesheets=[render_to_string(PDF_STYLESHEET)],
+    )
+    return lambda text: sum(map(widths.__getitem__, text))
 
 
 def _figures(rows: list[list[Cell]], at: int) -> bool:
