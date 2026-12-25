@@ -1,0 +1,60 @@
+{% load i18n static %}{% translate "ERPlora could not load. It may be updating, or the connection may have dropped: try again in a moment." as failed %}{% translate "Retry" as retry %}<script nonce="{{ csp_nonce }}" data-base="{{ spa_base }}" data-failed="{{ failed }}" data-retry="{{ retry }}">
+// While a new version rolls out, the old and the new server answer side by side, each with only its own build: the
+// page may come from one and a file of its start from the other, which does not have it, and the page stays blank.
+// As Vite's guide and Nuxt do, a file of the start that does not arrive (the page's own scripts and stylesheets under the
+// build's base, or what Vite's preload helper reports with `vite:preloadError`) loads the page again, once; failing
+// again within RELOAD_WINDOW_MS, the page says so with a Retry instead. Once the app has mounted ([data-v-app]), a
+// screen that cannot load is the shell's to handle.
+(() => {
+  const guard = document.currentScript;
+  const base = guard.dataset.base;
+  const RELOAD_KEY = 'live.startReloadedAt';
+  const RELOAD_WINDOW_MS = 10000;
+  let handled = false;
+
+  const reloadOnce = () => {
+    try {
+      if (Date.now() - Number(sessionStorage.getItem(RELOAD_KEY)) < RELOAD_WINDOW_MS) return false;
+      sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+      return true;
+    } catch {
+      // Without the tab's storage a reload could not be counted, and could repeat for ever: the page says it instead.
+      return false;
+    }
+  };
+
+  const sayIt = () => {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', sayIt);
+      return;
+    }
+    const notice = document.createElement('div');
+    notice.className = 'live-start-failed';
+    notice.setAttribute('role', 'alert');
+    const text = document.createElement('p');
+    text.textContent = guard.dataset.failed;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = guard.dataset.retry;
+    retry.addEventListener('click', () => window.location.reload());
+    notice.append(text, retry);
+    document.body.append(notice);
+  };
+
+  const startFailed = () => {
+    if (handled || document.querySelector('[data-v-app]')) return;
+    handled = true;
+    if (reloadOnce()) window.location.reload();
+    else sayIt();
+  };
+
+  const isOwnFile = (element) => {
+    const url = element instanceof HTMLScriptElement ? element.src : element instanceof HTMLLinkElement ? element.href : '';
+    return Boolean(base && url) && new URL(url, window.location.href).pathname.startsWith(base);
+  };
+
+  window.addEventListener('error', (event) => isOwnFile(event.target) && startFailed(), true);
+  window.addEventListener('vite:preloadError', startFailed);
+})();
+</script>
+<link rel="stylesheet" href="{% static 'live/start-guard.css' %}">

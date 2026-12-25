@@ -4,7 +4,9 @@ A project serves :func:`render_spa` for every path without a URL of its own in D
 (``re_path(spa_path_pattern(prefixes), view)``, last in the URLconf). The page links the Vite build
 from ``{STATIC_URL}spa/`` (Vite's ``base``) or, with DEBUG, the dev server's HMR client and entry;
 every ``<script>`` and ``modulepreload`` carries the response's CSP nonce, as 'strict-dynamic'
-requires. No django-vite: one implementation for both projects.
+requires. No django-vite: one implementation for both projects. Before any of those files goes the start guard
+(``live/start_guard.html``): a file of the page's own start that does not arrive, as while the old and the new server of
+a deploy answer side by side, loads the page again once and then says so with a Retry, never a blank page.
 
 Settings, under ``LIVE["spa"]``: ``entry`` (manifest key, e.g. ``frontend/main.ts``; a page that
 is not the SPA asks :func:`spa_assets` for another entry of the same build), ``manifest``
@@ -245,6 +247,7 @@ def render_spa(
         "viewport": VIEWPORT_ZOOMABLE if user_scalable else VIEWPORT_FIXED,
         "icons": spa_icons(),
         "assets": spa_assets(request),
+        "spa_base": _base_url(),
         "json_blocks": [
             {"id": SPA_CONFIG_ID, "json": _json_for_script(config)},
             *({"id": key, "json": _json_for_script(value)} for key, value in extra_json.items()),
