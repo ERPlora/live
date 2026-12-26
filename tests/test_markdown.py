@@ -321,6 +321,10 @@ def test_empty_typed_text_is_an_empty_string():
     assert render_typed_markdown("") == ""
 
 
+def test_typed_markdown_becomes_html_as_render_markdown_gives_it():
+    assert render_typed_markdown("Some **bold** text.") == render_markdown("Some **bold** text.")
+
+
 @pytest.mark.parametrize(
     "written",
     ["We offer:\n- Cut\n- Colour", "We offer:\n* Cut\n* Colour", "We offer:\n+ Cut\n+ Colour"],
