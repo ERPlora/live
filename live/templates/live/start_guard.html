@@ -10,6 +10,7 @@
   const base = guard.dataset.base;
   const RELOAD_KEY = 'live.startReloadedAt';
   const RELOAD_WINDOW_MS = 10000;
+  const failedFiles = new Set();
   let handled = false;
 
   const reloadOnce = () => {
@@ -22,6 +23,11 @@
       return false;
     }
   };
+
+  // Safari keeps the failure of a file the page asked for ahead (Vite's modulepreload) and repeats it on the next loads
+  // without asking the server again; asked for past the browser's cache, the server's answer takes its place.
+  const reload = () =>
+    Promise.allSettled([...failedFiles].map((url) => fetch(url, { cache: 'reload' }))).then(() => window.location.reload());
 
   const sayIt = () => {
     if (document.readyState === 'loading') {
@@ -36,7 +42,7 @@
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.textContent = guard.dataset.retry;
-    retry.addEventListener('click', () => window.location.reload());
+    retry.addEventListener('click', reload);
     notice.append(text, retry);
     document.body.append(notice);
   };
@@ -44,16 +50,25 @@
   const startFailed = () => {
     if (handled || document.querySelector('[data-v-app]')) return;
     handled = true;
-    if (reloadOnce()) window.location.reload();
+    if (reloadOnce()) reload();
     else sayIt();
   };
 
-  const isOwnFile = (element) => {
+  const ownFile = (element) => {
     const url = element instanceof HTMLScriptElement ? element.src : element instanceof HTMLLinkElement ? element.href : '';
-    return Boolean(base && url) && new URL(url, window.location.href).pathname.startsWith(base);
+    return base && url && new URL(url, window.location.href).pathname.startsWith(base) ? url : '';
   };
 
-  window.addEventListener('error', (event) => isOwnFile(event.target) && startFailed(), true);
+  window.addEventListener(
+    'error',
+    (event) => {
+      const file = ownFile(event.target);
+      if (!file) return;
+      failedFiles.add(file);
+      startFailed();
+    },
+    true,
+  );
   window.addEventListener('vite:preloadError', startFailed);
 })();
 </script>
