@@ -131,8 +131,6 @@ def render_markdown(text: str, *, image_base: str = "") -> str:
 
 def render_typed_markdown(text: str) -> str:
     """What a person types in a form → sanitised HTML; ``""`` for empty text."""
-    if not text:
-        return ""
     return _sanitised(_TYPED.render(text).rstrip("\n"), image_base="")
 
 
