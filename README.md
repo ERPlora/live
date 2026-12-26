@@ -295,6 +295,10 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
   `nh3`, la lista blanca del SaaS viejo), ```` ```mermaid ```` como `<pre class="mermaid">`, `id` en
   los títulos (`toc` con `slugify_unicode`) e imágenes solo de `docs/img/` de la app, reescritas a
   `image_base`; cualquier otro origen quita la `<img>` y sin `image_base` no queda ninguna.
+- **`live.markdown.render_typed_markdown(text)`**: lo que una persona escribe en un formulario (el «Sobre nosotros» de
+  la página web del Hub), en CommonMark (`markdown-it-py`), como en los comentarios de GitHub: una lista puede ir
+  justo debajo de una frase y cada salto de línea escrito es un salto de línea. La misma lista blanca de `nh3`, sin
+  imágenes. Los documentos siguen con `render_markdown`, que pide una línea en blanco antes de una lista.
 
 ## Ficheros de una lista y PDF (`live.list_files`, `live.pdf`)
 
