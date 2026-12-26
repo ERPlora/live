@@ -1,6 +1,6 @@
-"""Markdown to safe HTML: the store's app documentation and the Hub's help.
+"""Markdown to safe HTML: the store's app documentation and the Hub's help, and what a person types in a form.
 
-``fenced_code``, ``tables`` and ``sane_lists``, an allowlist sanitised with ``nh3``, and
+``render_markdown``: ``fenced_code``, ``tables`` and ``sane_lists``, an allowlist sanitised with ``nh3``, and
 ```` ```mermaid ```` blocks as ``<pre class="mermaid">`` for mermaid.js. Besides:
 
 - **images** only from the app's own ``docs/img/``: a relative ``docs/img/<path>`` becomes
@@ -8,6 +8,8 @@
   ``..`` or empty segment, a space or control character, another extension than
   ``IMAGE_EXTENSIONS``) removes the ``<img>``, and without ``image_base`` none survives;
 - **ids on the headings** (``toc`` with ``slugify_unicode``), the slug the WORKBOOK's anchors use.
+
+``render_typed_markdown``: CommonMark, the Markdown of GitHub's comments, with the same allowlist and no images.
 """
 
 import re
@@ -17,6 +19,7 @@ from urllib.parse import unquote
 import markdown as md
 import nh3
 from markdown.extensions.toc import slugify_unicode
+from markdown_it import MarkdownIt
 
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _ALLOWED_TAGS = {
@@ -67,6 +70,8 @@ _EXTENSIONS = [
     "markdown.extensions.toc",
 ]
 _EXTENSION_CONFIGS = {"markdown.extensions.toc": {"slugify": slugify_unicode}}
+# A list may start right under a sentence and every line break is kept, as in GitHub's comments.
+_TYPED = MarkdownIt("commonmark", {"breaks": True})
 
 # fenced_code's output for ```mermaid → the <pre> mermaid.js picks up.
 _MERMAID_RE = re.compile(
@@ -119,8 +124,19 @@ def render_markdown(text: str, *, image_base: str = "") -> str:
     html = md.markdown(
         text, extensions=_EXTENSIONS, extension_configs=_EXTENSION_CONFIGS
     )
-    html = _MERMAID_RE.sub(r'<pre class="mermaid">\1</pre>', html)
+    return _sanitised(
+        _MERMAID_RE.sub(r'<pre class="mermaid">\1</pre>', html), image_base
+    )
 
+
+def render_typed_markdown(text: str) -> str:
+    """What a person types in a form → sanitised HTML; ``""`` for empty text."""
+    if not text:
+        return ""
+    return _sanitised(_TYPED.render(text), image_base="")
+
+
+def _sanitised(html: str, image_base: str) -> str:
     def attribute_filter(tag: str, attribute: str, value: str) -> str | None:
         if tag == "img" and attribute == "src":
             return _image_src(value, image_base)

@@ -9,7 +9,7 @@ import re
 import pytest
 from markdown.extensions.toc import slugify_unicode
 
-from live.markdown import render_markdown
+from live.markdown import render_markdown, render_typed_markdown
 
 BASE = "https://hubs.example.com/static/catalog/demo/img/"
 _IMG_RE = re.compile(r"<img\b[^>]*>")
@@ -307,3 +307,62 @@ def test_ids_are_only_allowed_on_headings():
 
     assert 'id="' not in html
     assert 'href="#x"' in html
+
+
+# --- Markdown a person types in a form ------------------------------------------------------------
+
+
+def one_line(html):
+    """``html`` without its line breaks and the spaces around them."""
+    return re.sub(r"\s*\n\s*", "", html)
+
+
+def test_empty_typed_text_is_an_empty_string():
+    assert render_typed_markdown("") == ""
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["We offer:\n- Cut\n- Colour", "We offer:\n* Cut\n* Colour", "We offer:\n+ Cut\n+ Colour"],
+)
+def test_a_list_written_right_under_a_sentence_is_a_list(written):
+    html = render_typed_markdown(written)
+
+    assert one_line(html) == "<p>We offer:</p><ul><li>Cut</li><li>Colour</li></ul>"
+
+
+def test_a_numbered_list_from_one_right_under_a_sentence_is_a_list():
+    html = render_typed_markdown("To book:\n1. Call us\n2. Come in")
+
+    assert one_line(html) == "<p>To book:</p><ol><li>Call us</li><li>Come in</li></ol>"
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_each_typed_line_is_a_line_and_a_blank_one_a_new_paragraph(newline):
+    html = render_typed_markdown(newline.join(["We are three.", "We work at your office.", "", "We answer in 24 h."]))
+
+    assert one_line(html) == "<p>We are three.<br>We work at your office.</p><p>We answer in 24 h.</p>"
+
+
+def test_typed_bold_links_and_headings_survive():
+    html = render_typed_markdown("# Us\nWe are **three**.\n[Write](https://example.com)")
+
+    assert one_line(html) == (
+        '<h1>Us</h1><p>We are <strong>three</strong>.<br>'
+        '<a href="https://example.com" rel="noopener noreferrer">Write</a></p>'
+    )
+
+
+def test_typed_html_never_reaches_the_page():
+    html = render_typed_markdown(
+        'Hi <img src="docs/img/x.png" onerror="alert(1)"> <span onclick="alert(2)">x</span>\n\n<script>alert(3)</script>'
+    )
+
+    for forbidden in ("<img", "onerror", "onclick", "<script", "alert(3)"):
+        assert forbidden not in html
+
+
+def test_a_typed_script_link_has_no_href():
+    html = render_typed_markdown("[link](javascript:alert(1)) and <a href=\"javascript:alert(2)\">x</a>")
+
+    assert 'href="javascript:' not in html

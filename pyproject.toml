@@ -10,6 +10,7 @@ dependencies = [
     "psycopg[binary,pool]>=3.3",
     "daphne>=4.2",  # live's runserver command is daphne's
     "markdown>=3.8",  # live.markdown
+    "markdown-it-py>=4",  # live.markdown: CommonMark, for what a person types in a form
     "nh3>=0.3",  # sanitises live.markdown's HTML
     "xlsxwriter>=3.2.9",  # live.list_files: a list as an Excel
     "weasyprint>=66",  # live.pdf: a page as a PDF (it needs Pango and HarfBuzz from the system)
