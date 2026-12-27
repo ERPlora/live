@@ -22,18 +22,17 @@ def heard(outcome: assistant.ToolOutcome) -> tuple[str, dict]:
     return outcome.outcome, json.loads(outcome.content)["error"]
 
 
-def test_a_cancel_is_the_persons_no_on_a_card_that_is_closed():
-    """«Not confirmed by the person» read as a yes that never arrived, or as a card still waiting to be confirmed."""
+def test_a_cancel_is_the_persons_no_on_this_calls_card_alone():
+    """«Not confirmed by the person» read as a yes that never arrived, or as a card still waiting to be confirmed; and a
+    bare «nothing was done» as a no to the whole request: after a yes to a menu and to its course and a no to the
+    course's choices, the model said the course had not been added either."""
     outcome, error = heard(assistant.declined(card(), Decision(accepted=False)))
 
     assert (outcome, error["code"]) == ("cancelled", "base.assistant_not_confirmed")
-    said = error["message"]
-    assert "The person said no on the card" in said
-    assert "the card is closed" in said
-    assert "nothing was done" in said
-    assert "Say it was not done because they said no" in said
-    assert "do not tell them to confirm it" in said
-    assert not said.startswith("Not confirmed")
+    assert error["message"] == (
+        "The person said no on this call's card, and the card is closed: this call did nothing. What the calls before "
+        "it did is done and stays done. Say this was not done because they said no, and do not tell them to confirm it."
+    )
 
 
 def test_the_word_of_a_dangerous_card_typed_wrong_is_a_no_as_well():
