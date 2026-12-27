@@ -302,6 +302,65 @@ class TestPaletteAndConfig:
         assert spa.spa_config(rf.get("/"))["lang"] == "es"
 
 
+LIGHT, DARK = "(prefers-color-scheme: light)", "(prefers-color-scheme: dark)"
+THEME_COLORS = {"default": {"light": "#f6f7f9", "dark": "#0b0c0e"}, "ocean": {"light": "#F4F8FC", "dark": "#060B14"}}
+
+
+@pytest.fixture
+def theme_colors(settings):
+    settings.LIVE = {**settings.LIVE, "spa": {**settings.LIVE["spa"], "theme_colors": THEME_COLORS}}
+
+
+class TestStatusBar:
+    """An installed app paints the strip of the hour and the battery with the page's `theme-color`, and an iPhone keeps
+    the one it found first: a tag the SPA adds once running comes too late, so the HTML names it, in the mode and the
+    palette the SPA painted last on this device (its `ep_mode` and `ep_palette` cookies)."""
+
+    def asked(self, rf, mode=None, palette=None):
+        request = rf.get("/")
+        if mode is not None:
+            request.COOKIES["ep_mode"] = mode
+        if palette is not None:
+            request.COOKIES["ep_palette"] = palette
+        return spa.theme_color(request)
+
+    def test_none_without_the_colours_of_the_palettes(self, rf):
+        assert self.asked(rf, mode="dark") == []
+
+    @pytest.mark.usefixtures("theme_colors")
+    def test_a_mode_chosen_names_its_colour_alone(self, rf):
+        assert self.asked(rf, mode="dark", palette="ocean") == [{"content": "#060B14", "media": ""}]
+        assert self.asked(rf, mode="light") == [{"content": "#f6f7f9", "media": ""}]
+
+    @pytest.mark.usefixtures("theme_colors")
+    @pytest.mark.parametrize("mode", [None, "system", "sunset"])
+    def test_the_system_s_mode_names_both_for_the_device_to_choose(self, rf, mode):
+        assert self.asked(rf, mode=mode, palette="ocean") == [
+            {"content": "#F4F8FC", "media": LIGHT},
+            {"content": "#060B14", "media": DARK},
+        ]
+
+    @pytest.mark.usefixtures("theme_colors")
+    def test_an_unknown_palette_names_the_default_s(self, rf):
+        assert self.asked(rf, mode="dark", palette="sunset") == [{"content": "#0b0c0e", "media": ""}]
+
+    @pytest.mark.usefixtures("theme_colors")
+    def test_the_html_names_it_before_any_file_of_the_build(self, client, manifest_path):
+        client.cookies["ep_mode"] = "system"
+        html = client.get("/spa/").content.decode()
+
+        assert f'<meta name="theme-color" content="#f6f7f9" media="{LIGHT}">' in html
+        assert f'<meta name="theme-color" content="#0b0c0e" media="{DARK}">' in html
+        assert html.index('name="theme-color"') < html.index("/static/spa/assets/main-0b1c2d3e.css")
+        client.cookies["ep_mode"] = "dark"
+        assert re.findall(r'<meta name="theme-color"[^>]*>', client.get("/spa/").content.decode()) == [
+            '<meta name="theme-color" content="#0b0c0e">'
+        ]
+
+    def test_the_html_names_none_without_the_colours(self, client, manifest_path):
+        assert 'name="theme-color"' not in client.get("/spa/").content.decode()
+
+
 class TestRenderedShell:
     def test_the_shell_links_the_build(self, client, manifest_path):
         response = client.get("/spa/")

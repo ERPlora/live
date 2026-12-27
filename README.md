@@ -110,7 +110,10 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   pestaña y de la pantalla de inicio y el manifiesto web con el que el navegador instala la SPA como app
   (`{"rel": "icon" | "apple-touch-icon" | "manifest", "path": <estático>, "sizes"?}`),
   enlazados por el almacén de estáticos del proyecto y nunca por URL; sin él, ningún `<link>` (sin icono, el
-  navegador pide `/favicon.ico`). `live.csp`: nonce + `strict-dynamic` +
+  navegador pide `/favicon.ico`). `LIVE["spa"]["theme_colors"]` (opcional, `{<paleta>: {"light": …, "dark": …}}`) da
+  el color de la franja de la hora de la app instalada: el HTML lleva su `<meta name="theme-color">` en la paleta y el
+  modo que la SPA pintó la última vez (cookies `ep_palette` y `ep_mode`), uno por esquema con `media` mientras sigue
+  al dispositivo, porque el iPhone se queda con el primero que encuentra. `live.csp`: nonce + `strict-dynamic` +
   Trusted Types + `connect-src 'self' ipc: http://ipc.localhost`; DEBUG añade el origen de Vite solo a
   connect/style/font/img. `manage.py runserver` (hereda del de daphne) lanza Vite con HMR (`--novite`
   lo omite); `export_spa_catalog` exporta los `.po` (`djangojs`) a JSON. `with_frames(policy, *origins)`
