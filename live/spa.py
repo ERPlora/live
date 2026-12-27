@@ -14,7 +14,9 @@ is not the SPA asks :func:`spa_assets` for another entry of the same build), ``m
 DEBUG), ``palettes`` and ``palette_default`` (the ``data-ep-palette`` palettes of the UI's theme),
 ``title`` (optional), ``user_scalable`` (optional, default ``False``: the page does not zoom, as a
 point of sale wants; ``True`` lets it zoom, as a web panel must for WCAG 1.4.4), ``icons`` (optional: the
-tab's and the home screen's icons and the web app manifest, static files of the project, :func:`spa_icons`).
+tab's and the home screen's icons and the web app manifest, static files of the project, :func:`spa_icons`),
+``theme_colors`` (optional: the colour of the device's status bar for each palette, ``{"light": …, "dark": …}``,
+:func:`theme_color`).
 """
 
 from __future__ import annotations
@@ -43,6 +45,10 @@ BASE_NON_SPA_PREFIXES = ("api", "internal", "admin", "static", "healthz", "ready
 
 #: Cookie with the palette the shell painted last (``@erplora/ui`` theme writes it).
 PALETTE_COOKIE = "ep_palette"
+#: Cookie with the mode the shell painted last, ``light``, ``dark`` or ``system`` (``@erplora/ui`` theme writes it).
+MODE_COOKIE = "ep_mode"
+#: The modes a person chooses; any other follows the device.
+CHOSEN_MODES = ("light", "dark")
 #: Element id of the SDK's config JSON; ``extra_json`` may not reuse it.
 SPA_CONFIG_ID = "spa-config"
 #: The relations an icon of ``LIVE["spa"]["icons"]`` may have: the tab's, the home screen's (iOS) and the web app
@@ -174,6 +180,23 @@ def palette(request: HttpRequest) -> str:
     return chosen if chosen in config["palettes"] else config["palette_default"]
 
 
+def theme_color(request: HttpRequest) -> list[dict[str, str]]:
+    """The ``theme-color`` tags of the page, in the palette and the mode its cookies say: one for a mode chosen, and one
+    per scheme for the device to pick while the shell follows it. None without ``LIVE["spa"]["theme_colors"]``.
+
+    An installed app paints the strip of the hour and the battery with this colour, and an iPhone keeps the one it found
+    first: a tag the SPA adds once it runs comes too late.
+    """
+    colors = _spa_settings().get("theme_colors")
+    if not colors:
+        return []
+    of_palette = colors.get(palette(request)) or colors[_spa_settings()["palette_default"]]
+    mode = request.COOKIES.get(MODE_COOKIE)
+    if mode in CHOSEN_MODES:
+        return [{"content": of_palette[mode], "media": ""}]
+    return [{"content": of_palette[scheme], "media": f"(prefers-color-scheme: {scheme})"} for scheme in CHOSEN_MODES]
+
+
 def spa_icons() -> list[dict[str, str]]:
     """The ``<link>`` of each icon of ``LIVE["spa"]["icons"]`` (optional: none by default).
 
@@ -246,6 +269,7 @@ def render_spa(
         "title": _spa_settings().get("title", "ERPlora"),
         "viewport": VIEWPORT_ZOOMABLE if user_scalable else VIEWPORT_FIXED,
         "icons": spa_icons(),
+        "theme_colors": theme_color(request),
         "assets": spa_assets(request),
         "spa_base": _base_url(),
         "json_blocks": [
