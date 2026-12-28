@@ -9,6 +9,7 @@ setting) and is never sent to a client as an envelope.
 """
 
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.translation import gettext
 
 
 class OperationError(Exception):
@@ -56,6 +57,12 @@ class OperationError(Exception):
 class Unauthorized(OperationError):
     status = 401
     code = "unauthorized"
+
+
+def signed_out() -> Unauthorized:
+    """What a request without a session hears, at the API's routes and at the live stream's door (the session ended, or
+    there never was one), in the request's language: a person may read it."""
+    return Unauthorized(gettext("Sign in to continue."))
 
 
 class PermissionDenied(OperationError):
