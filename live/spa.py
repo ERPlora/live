@@ -180,19 +180,29 @@ def palette(request: HttpRequest) -> str:
     return chosen if chosen in config["palettes"] else config["palette_default"]
 
 
+def chosen_mode(request: HttpRequest) -> str:
+    """The mode of the ``ep_mode`` cookie, ``light`` or ``dark``; empty while the shell follows the device.
+
+    The page carries it before its first paint (Ionic's ``ion-palette-dark`` on ``<html>``, as ``@erplora/ui`` sets it):
+    an iPhone paints the strip of the hour of an installed app with the background it saw then.
+    """
+    mode = request.COOKIES.get(MODE_COOKIE, "")
+    return mode if mode in CHOSEN_MODES else ""
+
+
 def theme_color(request: HttpRequest) -> list[dict[str, str]]:
     """The ``theme-color`` tags of the page, in the palette and the mode its cookies say: one for a mode chosen, and one
     per scheme for the device to pick while the shell follows it. None without ``LIVE["spa"]["theme_colors"]``.
 
-    An installed app paints the strip of the hour and the battery with this colour, and an iPhone keeps the one it found
-    first: a tag the SPA adds once it runs comes too late.
+    An installed app paints the strip of the hour and the battery with this colour from its start: a tag the SPA adds
+    once it runs comes too late.
     """
     colors = _spa_settings().get("theme_colors")
     if not colors:
         return []
     of_palette = colors.get(palette(request)) or colors[_spa_settings()["palette_default"]]
-    mode = request.COOKIES.get(MODE_COOKIE)
-    if mode in CHOSEN_MODES:
+    mode = chosen_mode(request)
+    if mode:
         return [{"content": of_palette[mode], "media": ""}]
     return [{"content": of_palette[scheme], "media": f"(prefers-color-scheme: {scheme})"} for scheme in CHOSEN_MODES]
 
@@ -266,6 +276,7 @@ def render_spa(
         "csp_nonce": nonce,
         "lang": config["lang"],
         "palette": config["palette"],
+        "mode": chosen_mode(request),
         "title": _spa_settings().get("title", "ERPlora"),
         "viewport": VIEWPORT_ZOOMABLE if user_scalable else VIEWPORT_FIXED,
         "icons": spa_icons(),

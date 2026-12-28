@@ -1,12 +1,15 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}" data-ep-palette="{{ palette }}">
+<html lang="{{ lang }}" data-ep-palette="{{ palette }}"{% if mode == "dark" %} class="ion-palette-dark"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="{{ viewport }}">
   <meta name="color-scheme" content="light dark">
 {% for color in theme_colors %}  <meta name="theme-color" content="{{ color.content }}"{% if color.media %} media="{{ color.media }}"{% endif %}>
 {% endfor %}  <title>{{ title }}</title>
-  {% include "live/start_guard.html" %}
+{% if not mode %}  <script nonce="{{ csp_nonce }}">
+    if (window.matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('ion-palette-dark');
+  </script>
+{% endif %}  {% include "live/start_guard.html" %}
 {% for icon in icons %}  <link rel="{{ icon.rel }}" href="{{ icon.href }}"{% if icon.sizes %} sizes="{{ icon.sizes }}"{% endif %}>
 {% endfor %}{% for href in assets.css %}  <link rel="stylesheet" href="{{ href }}">
 {% endfor %}{% for href in assets.preload %}  <link rel="modulepreload" href="{{ href }}" nonce="{{ csp_nonce }}">

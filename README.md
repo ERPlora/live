@@ -113,7 +113,9 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   navegador pide `/favicon.ico`). `LIVE["spa"]["theme_colors"]` (opcional, `{<paleta>: {"light": …, "dark": …}}`) da
   el color de la franja de la hora de la app instalada: el HTML lleva su `<meta name="theme-color">` en la paleta y el
   modo que la SPA pintó la última vez (cookies `ep_palette` y `ep_mode`), uno por esquema con `media` mientras sigue
-  al dispositivo, porque el iPhone se queda con el primero que encuentra. `live.csp`: nonce + `strict-dynamic` +
+  al dispositivo. El modo oscuro va también en `<html>` antes de la primera pintada (la clase `ion-palette-dark`): lo
+  escribe el servidor si se eligió, y un script en línea con nonce lo pregunta al dispositivo mientras se le sigue,
+  porque el iPhone pinta esa franja con el fondo que la página tiene la primera vez que se pinta. `live.csp`: nonce + `strict-dynamic` +
   Trusted Types + `connect-src 'self' ipc: http://ipc.localhost`; DEBUG añade el origen de Vite solo a
   connect/style/font/img. `manage.py runserver` (hereda del de daphne) lanza Vite con HMR (`--novite`
   lo omite); `export_spa_catalog` exporta los `.po` (`djangojs`) a JSON. `with_frames(policy, *origins)`
