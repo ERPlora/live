@@ -78,6 +78,10 @@ msgstr "No tienes permiso para «%(action)s»."
 msgid "Check the highlighted details."
 msgstr "Revisa los datos marcados."
 
+#: errors.py
+msgid "Sign in to continue."
+msgstr "Inicia sesión para continuar."
+
 #: ninja.py
 msgid "Internal error"
 msgstr "Error interno."

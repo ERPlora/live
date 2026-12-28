@@ -25,7 +25,7 @@ from live import sse, stream_changes
 from live.broker import broker
 from live.context import OperationContext, get_builder
 from live.database_cut import marked
-from live.errors import OperationError
+from live.errors import OperationError, signed_out
 from live.executor import BYE_FRAME, Stream, executor
 from live.sse import HEARTBEAT, HELLO, RETRY_MS, frame, parse_change, parse_subscriptions
 
@@ -66,7 +66,8 @@ async def _context(request) -> OperationContext | JsonResponse:
         # The builder rejects the Host (in the Hub: not a hub's slug), as the ninja routes answer it.
         return _envelope(404, "not_found", "Not found.")
     if ctx is None or ctx.actor is None:
-        return _envelope(401, "unauthorized", "Sign in to open a live stream.")
+        refused = signed_out()
+        return _envelope(refused.status, refused.code, refused.message)
     return ctx
 
 

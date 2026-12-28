@@ -26,13 +26,13 @@ from django.utils.translation import gettext, ngettext_lazy
 from django.utils.translation import gettext_lazy as _
 from ninja import NinjaAPI, Router, Schema
 from ninja.constants import NOT_SET
-from ninja.errors import HttpError, ValidationError, ValidationErrorContext
+from ninja.errors import AuthenticationError, HttpError, ValidationError, ValidationErrorContext
 from ninja.operation import Operation as Route
 from ninja.utils import normalize_path
 
 from live.context import get_builder
 from live.database_cut import aretrying, cut_of, marked, retrying
-from live.errors import InvalidPayload, LiveMisuse, NotFound, OperationError
+from live.errors import InvalidPayload, LiveMisuse, NotFound, OperationError, signed_out
 from live.meta import all_live_app_configs
 from live.operations import Operation, get, registry
 
@@ -253,6 +253,8 @@ def install_error_handlers(api: NinjaAPI) -> None:
         return operation_error(request, NotFound(gettext("Not found")))
 
     def http_error(request: Any, exc: HttpError) -> Any:
+        if isinstance(exc, AuthenticationError):
+            return operation_error(request, signed_out())
         code = HTTP_ERROR_CODES.get(exc.status_code, "error")
         return operation_error(
             request, OperationError(exc.message, code=code, status=exc.status_code)
