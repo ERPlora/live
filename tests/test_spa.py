@@ -43,6 +43,9 @@ MANIFEST = {
 }
 
 SHELL = '<div id="app"></div>'
+_HTML_TAG = re.compile(r"<html\b[^>]*>")
+#: The inline, blocking script that adds the dark mode: `type="module"` or `defer` would run after the first paint.
+_MODE_SCRIPT = re.compile(r'<script nonce="[^"]+">(?:(?!</script>).)*ion-palette-dark(?:(?!</script>).)*</script>', re.DOTALL)
 _SCRIPT_TAG = re.compile(r"<script\b[^>]*>", re.IGNORECASE)
 _PRELOAD_TAG = re.compile(r'<link\b[^>]*rel="modulepreload"[^>]*>', re.IGNORECASE)
 _NONCE_ATTR = re.compile(r'\bnonce="([^"]+)"')
@@ -361,6 +364,39 @@ class TestStatusBar:
         assert 'name="theme-color"' not in client.get("/spa/").content.decode()
 
 
+class TestModeBeforeTheFirstPaint:
+    """An iPhone paints the strip of the hour with the page's background as first painted, so the dark mode the SPA adds
+    once running comes too late: the HTML already carries it."""
+
+    def page(self, client, mode=None):
+        if mode is not None:
+            client.cookies["ep_mode"] = mode
+        response = client.get("/spa/")
+        return response, response.content.decode()
+
+    def test_the_dark_mode_chosen_is_on_the_page_itself(self, client, manifest_path):
+        _, html = self.page(client, "dark")
+
+        assert 'class="ion-palette-dark"' in _HTML_TAG.search(html).group(0)
+        assert not _MODE_SCRIPT.search(html)
+
+    def test_the_light_mode_chosen_stays_light_whatever_the_device_says(self, client, manifest_path):
+        _, html = self.page(client, "light")
+
+        assert "ion-palette-dark" not in html
+
+    @pytest.mark.parametrize("mode", [None, "system", "sunset"])
+    def test_the_device_s_mode_is_asked_before_any_stylesheet(self, client, manifest_path, mode):
+        response, html = self.page(client, mode)
+        script = _MODE_SCRIPT.search(html)
+
+        assert "ion-palette-dark" not in _HTML_TAG.search(html).group(0)
+        assert script, "nothing asks the device for its mode"
+        assert attribute(script.group(0), "nonce") == header_nonce(response)
+        assert "matchMedia('(prefers-color-scheme: dark)').matches" in script.group(0)
+        assert html.index("<head>") < script.start() < html.index('<link rel="stylesheet"')
+
+
 class TestRenderedShell:
     def test_the_shell_links_the_build(self, client, manifest_path):
         response = client.get("/spa/")
@@ -384,8 +420,8 @@ class TestRenderedShell:
         html = response.content.decode()
         tags = _SCRIPT_TAG.findall(html) + _PRELOAD_TAG.findall(html)
 
-        assert len(_SCRIPT_TAG.findall(html)) == 4, (
-            "the start guard, spa-config, session-me and the entry"
+        assert len(_SCRIPT_TAG.findall(html)) == 5, (
+            "the device's mode, the start guard, spa-config, session-me and the entry"
         )
         assert len(_PRELOAD_TAG.findall(html)) == 2
         for tag in tags:
@@ -563,13 +599,11 @@ class TestStartGuard:
     """While a new version rolls out, the page may be asked of one server and its files of another that lacks them:
     a file of the page's own start that does not arrive leaves it blank. The guard runs before any of them."""
 
-    def test_the_guard_is_the_first_script_and_carries_the_nonce(self, client, manifest_path):
+    def test_the_guard_carries_the_nonce(self, client, manifest_path):
         response = client.get("/spa/")
         html = response.content.decode()
-        tag = guard_tag(html)
 
-        assert _SCRIPT_TAG.search(html).group(0) == tag
-        assert attribute(tag, "nonce") == header_nonce(response)
+        assert attribute(guard_tag(html), "nonce") == header_nonce(response)
 
     def test_the_guard_comes_before_every_file_of_the_build(self, client, manifest_path):
         html = client.get("/spa/").content.decode()
