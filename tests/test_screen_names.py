@@ -11,6 +11,7 @@ import re
 from typing import Literal
 
 import pytest
+from django.apps import apps
 from django.utils import translation
 from live import assistant
 from live.assistant import screen_names
@@ -199,3 +200,61 @@ def test_without_the_projects_words_for_a_record_the_result_reads_as_its_operati
     sold_op = op("testapp.probe.sold", kind="query", output=SoldOut, fn=lambda ctx, data: SOLD)
     outcome = assistant.run_tool(ctx("testapp.manage", language="es"), sold_op, "{}")
     assert outcome.content == SoldOut.model_validate(SOLD).model_dump_json()
+
+
+# ── A yes or no its app names ──────────────────────────────────────────────────────────────────────────────────────
+
+
+class SettingOut(Schema):
+    tracked: bool
+    own: bool | None
+    shown: bool
+
+
+class SettingsOut(SettingOut):
+    rows: list[SettingOut]
+
+
+SETTING = {"tracked": True, "own": None, "shown": True}
+
+
+def test_a_yes_or_no_its_app_names_comes_with_its_name_under_the_value_the_result_writes(monkeypatch):
+    """The model reads «tracked: true» in English and translated it word by word: the name its app gives each of the
+    two says it in the person's language. One nobody names stays as it was."""
+    monkeypatch.setitem(NAMED, ("testapp", "tracked"), {True, False})
+    monkeypatch.setitem(NAMED, ("testapp", "own"), {True, False})
+    rows = [SETTING, {"tracked": False, "own": False, "shown": False}, SETTING]
+    figures_op = op("testapp.probe.settings", kind="query", output=SettingsOut, fn=lambda ctx, data: {**SETTING, "rows": rows})
+    outcome = assistant.run_tool(ctx("testapp.manage", language="es"), figures_op, "{}")
+    told = json.loads(outcome.content)
+    assert told == {
+        **SETTING,
+        "rows": rows,
+        assistant.SCREEN_NAMES: {
+            "tracked": {"true": "tracked:True@es"},
+            "rows.tracked": {"true": "tracked:True@es", "false": "tracked:False@es"},
+            "rows.own": {"false": "own:False@es"},
+        },
+    }
+
+
+class LookalikesOut(Schema):
+    tracked: bool
+    weekday: bool
+    level: int
+    none: int
+    answer: str
+    blank: str
+
+
+def test_a_yes_or_no_and_what_looks_like_one_are_never_named_as_each_other(monkeypatch):
+    """``True`` equals ``1`` and is not it: a yes or no takes no name from a list coded 0 and 1 (a weekday), and neither
+    a 1, a 0, the text «true» nor an empty one takes the name of a yes or no."""
+    yes_or_no = ((True, "On"), (False, "Off"))
+    declared = {name: yes_or_no for name in ("tracked", "level", "none", "answer", "blank")}
+    monkeypatch.setattr(apps.get_app_config("testapp"), "choices", {**declared, "weekday": ((0, "Monday"), (1, "Tuesday"))})
+    monkeypatch.setattr(screen_names, "choice_label", assistant.choice_label)
+    result = {"tracked": True, "weekday": True, "level": 1, "none": 0, "answer": "true", "blank": ""}
+    probe = op("testapp.probe.lookalikes", kind="query", output=LookalikesOut, fn=lambda ctx, data: result)
+    told = json.loads(assistant.run_tool(ctx("testapp.manage", language="es"), probe, "{}").content)
+    assert told == {**result, assistant.SCREEN_NAMES: {"tracked": {"true": "On"}}}
