@@ -99,11 +99,17 @@ def choice_label(app_label: str, entity: str, name: str, value: Any) -> Any:
     ``choices``, the ones its screens show (lazy: said in the active language) —, else the one the app declares for a
     closed list no field holds (``LiveAppConfig.choices``), or ``None``."""
     for field_ in model_fields(app_label, entity, name):
-        labels = dict(getattr(field_, "flatchoices", None) or ())
-        if value in labels:
-            return labels[value]
+        label = _label_among(getattr(field_, "flatchoices", None) or (), value)
+        if label is not None:
+            return label
     config = config_of(app_label)
-    return dict(config.choices.get(name, ())).get(value) if config is not None else None
+    return _label_among(config.choices.get(name, ()), value) if config is not None else None
+
+
+def _label_among(choices: Any, value: Any) -> Any:
+    """The label ``choices`` give ``value``, a yes or no only by a yes or no: ``True`` equals ``1`` and is not it."""
+    is_yes_or_no = isinstance(value, bool)
+    return next((label for code, label in choices if code == value and isinstance(code, bool) is is_yes_or_no), None)
 
 
 #: The mark of a datum whose values are those of a field of the models under another name
