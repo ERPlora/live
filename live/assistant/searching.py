@@ -50,7 +50,9 @@ def offered(
     """The tools of what ``texts`` ask, best first, in the ``places`` of the project's ``search`` (``relevant``, as
     ``ranking`` says), and its search last: it never ranks, so no tool loses its place to it. What the model
     ``searched`` for goes right after ``always``, the latest search first, so the tool it found is never left out.
-    What a search finds never takes out the tools the model has called (``search.called``), which it may have to call
+    What a search finds is offered besides the tools the words offered, never in their place: the model often searches
+    for the list that finds what to change before it calls the change the words brought, so the places can grow to
+    twice as many. Nor does it take out the tools the model has called (``search.called``), which it may have to call
     again: the latest ones, in half the places at most, so what it found always has room. They keep the order they had,
     so calling a tool that was offered changes nothing of what is offered, and the provider's cache still holds."""
     always = set(ranking.get("always", ()))
@@ -58,9 +60,10 @@ def offered(
     searches = [op for query in reversed(list(searched)) for op in found(tools, query, language, **ranking)]
     first = [op for op in ranked if op.name in always]
     every = {op.name: op for op in [*first, *searches, *ranked]}
-    in_use = [name for name in search.called if name in tools and name not in always] if searches else []
+    words = {op.name for op in ranked[: search.places]}
+    in_use = [name for name in search.called if name in tools and name not in always | words] if searches else []
     latest = list(dict.fromkeys(reversed(in_use)))[: search.places // 2]
-    kept = set(list(dict.fromkeys([*(op.name for op in first), *latest, *every]))[: search.places])
+    kept = words | set(list(dict.fromkeys([*(op.name for op in first), *latest, *every]))[: search.places])
     every |= {name: tools[name] for name in in_use if name in kept}
     return [*(op for name, op in every.items() if name in kept), search.op]
 

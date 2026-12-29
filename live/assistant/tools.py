@@ -11,8 +11,9 @@ from live.meta import LiveAppConfig, all_live_app_configs
 from live.operations import AI, Operation, registry
 
 
-#: The tools a turn offers at most: the gateway takes 256, but the model providers advise fewer than twenty at a time,
-#: and each one offered travels whole with every call.
+#: The tools a turn offers at most before the model searches for more: the gateway takes 256, but the model providers
+#: advise fewer than twenty at a time, and each one offered travels whole with every call. What a search finds is
+#: offered besides them (``offered``), so only the calls after a search carry more.
 MAX_TOOLS = 20
 #: Rounds of tools of one request of the person: a guard against a loop, not an allowance. A model may ask for several
 #: tools in one round; asking for one at a time, a read and a change per day of the week take eight.
