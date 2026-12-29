@@ -274,6 +274,7 @@ class LiveAppConfig(AppConfig):
     # The closed lists the app keeps where no field of its models holds them (inside a JSON: a website's palette), by
     # the datum's name, each value with the label its screens show (lazy): the assistant's card says a value by it as
     # by a field's ``choices`` (``live.assistant.choice_label``). A field of its models with that name names it first.
+    # Also a yes or no (``True`` and ``False``) whose name the model must hear whole («Stock control: on»).
     choices: ClassVar[dict[str, tuple[tuple[str, Any], ...]]] = {}
 
     # An apps.py that imports LiveAppConfig holds two AppConfig subclasses, and Django then

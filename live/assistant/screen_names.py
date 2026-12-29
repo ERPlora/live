@@ -6,7 +6,9 @@ one in the person's language under the path of its datum (``SCREEN_NAMES``: ``{"
 "Contacto"}}``), so a list of a hundred rows names each value once. The name is the one the card of a write says
 (``choice_label``): the label the app's models give the value — its field's ``choices``, else the closed list the app
 declares — of the field a ``choices_of`` mark names, else of the datum's own name. A name that only changes the case of
-its code says nothing more and is left out. A datum that names a record by its key (``REFERS``: a tax category's
+its code says nothing more and is left out. A yes or no is told the same way when its app names the two (``{"track_stock":
+{"true": "Control de stock: activado"}}``): its name is only in the datum's, in English, and the model translated it
+word by word. A datum that names a record by its key (``REFERS``: a tax category's
 «restaurant.food») is told the same way, by the name the project reads for it as the person (``Reference``), the one a
 write's card says of it.
 """
@@ -87,7 +89,7 @@ class _Gathered:
     def name(self, value: Any, path: str, naming: Callable[[], Any]) -> None:
         """``value`` at ``path`` by the name ``naming`` gives it, asked once per path and code."""
         named = self.found.setdefault(path, {})
-        code = str(value)
+        code = str(value).lower() if isinstance(value, bool) else str(value)  # «true», as the result writes it
         if code not in named:
             name = naming()
             named[code] = name if isinstance(name, str) and name.casefold() != code.casefold() else None
@@ -99,7 +101,8 @@ def _is_record_key(value: Any, prop: dict) -> bool:
 
 
 def _is_code(value: Any, prop: dict) -> bool:
-    """Whether ``value`` may be a code its screens name: a text or a whole number, never a moment, an id or an amount."""
-    if isinstance(value, bool) or "format" in prop or is_money(prop):
+    """Whether ``value`` may be a code its screens name: a text, a whole number or a yes or no, never a moment, an
+    id or an amount."""
+    if "format" in prop or is_money(prop):
         return False
     return (isinstance(value, str) and value != "") or isinstance(value, int)

@@ -199,3 +199,39 @@ def test_without_the_projects_words_for_a_record_the_result_reads_as_its_operati
     sold_op = op("testapp.probe.sold", kind="query", output=SoldOut, fn=lambda ctx, data: SOLD)
     outcome = assistant.run_tool(ctx("testapp.manage", language="es"), sold_op, "{}")
     assert outcome.content == SoldOut.model_validate(SOLD).model_dump_json()
+
+
+# ── A yes or no its app names ──────────────────────────────────────────────────────────────────────────────────────
+
+
+class SettingOut(Schema):
+    tracked: bool
+    own: bool | None
+    shown: bool
+
+
+class SettingsOut(SettingOut):
+    rows: list[SettingOut]
+
+
+SETTING = {"tracked": True, "own": None, "shown": True}
+
+
+def test_a_yes_or_no_its_app_names_comes_with_its_name_under_the_value_the_result_writes(monkeypatch):
+    """The model reads «tracked: true» in English and translated it word by word: the name its app gives each of the
+    two says it in the person's language. One nobody names stays as it was."""
+    monkeypatch.setitem(NAMED, ("testapp", "tracked"), {True, False})
+    monkeypatch.setitem(NAMED, ("testapp", "own"), {True, False})
+    rows = [SETTING, {"tracked": False, "own": False, "shown": False}, SETTING]
+    figures_op = op("testapp.probe.settings", kind="query", output=SettingsOut, fn=lambda ctx, data: {**SETTING, "rows": rows})
+    outcome = assistant.run_tool(ctx("testapp.manage", language="es"), figures_op, "{}")
+    told = json.loads(outcome.content)
+    assert told == {
+        **SETTING,
+        "rows": rows,
+        assistant.SCREEN_NAMES: {
+            "tracked": {"true": "tracked:True@es"},
+            "rows.tracked": {"true": "tracked:True@es", "false": "tracked:False@es"},
+            "rows.own": {"false": "own:False@es"},
+        },
+    }
