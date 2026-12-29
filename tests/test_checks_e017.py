@@ -1,8 +1,8 @@
 """``live.E017`` and the typed declaration it checks.
 
-Every operation tells the assistant what it is: a tool (``ai=AI(description=…, risk=…)``) or not one
-(``ai=INTERNAL``), never by omission. The dictionaries the apps declared before ``AI`` existed are still accepted and
-read as one of the two by ``Operation.ai_spec()``.
+A tool says what it does in ``ai=AI(description=…, risk=…)``, else in its docstring (``test_open_by_default.py``), and
+what is kept out of the assistant, why (``test_hidden.py``). ``INTERNAL`` and the dictionaries the apps declared before
+``AI`` existed are still read, by ``Operation.ai_spec()``.
 """
 
 import copy
@@ -97,11 +97,14 @@ def test_the_check_is_registered_with_the_live_tag():
     assert check_ai_declared.tags == ("live",)
 
 
-def test_an_operation_without_ai_fails(monkeypatch):
-    [message] = e017(monkeypatch, None)
-    assert message.id == "live.E017"
-    assert "declares no ai=" in message.msg
-    assert "ai=AI(description=" in message.hint and "ai=INTERNAL" in message.hint
+def test_an_operation_with_no_screen_needs_no_ai(monkeypatch):
+    assert e017(monkeypatch, None) == []
+
+
+def test_the_hint_says_how_to_declare_a_tool_and_how_to_hide_one(monkeypatch):
+    [message] = e017(monkeypatch, AI(description=""))
+    assert "ai=AI(description=" in message.hint and "ai=Hidden(reason=" in message.hint
+    assert "identity_document" in message.hint
 
 
 @pytest.mark.parametrize(
@@ -126,7 +129,7 @@ def test_a_tool_or_internal_passes(monkeypatch, declared):
         (AI(description="  "), "without a description"),
         ({"risk": "high"}, "without a description"),
         ({"description": ""}, "without a description"),
-        ("Creates a thing.", "neither AI(...), INTERNAL nor a dict"),
+        ("Creates a thing.", "neither AI(...), Hidden(...), INTERNAL nor a dict"),
     ],
 )
 def test_a_declaration_that_is_neither_fails(monkeypatch, declared, problem):
@@ -137,7 +140,7 @@ def test_a_declaration_that_is_neither_fails(monkeypatch, declared, problem):
 
 def test_every_operation_is_looked_at_not_only_the_apps_passed(monkeypatch):
     """As the metadata checks: one registry, whatever ``app_configs`` ``manage.py check`` passes."""
-    monkeypatch.setitem(registry, "testapp.probe.run", op())
+    monkeypatch.setitem(registry, "testapp.probe.run", op(ai=AI(description="")))
     assert [m.id for m in check_ai_declared(app_configs=[]) if "testapp.probe.run" in m.msg] == ["live.E017"]
 
 

@@ -25,12 +25,21 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
   espera no retiene una conexión); conserva el permiso, el gancho `LIVE["operation_database"]` y la salida
   validada, y una consulta a cualquier BD, un evento o un `on_commit` dentro es `LiveMisuse`. Cada ruta ninja llama a `run_operation`
   con `operation_id` = nombre de la operación; OpenAPI en `/api/openapi.json` y Swagger en `/api/docs`.
-  `ai=` es obligatorio (PLAN §30, `live.E017`): `AI(description=…, risk="normal"|"high", preview=None)` para una
-  herramienta del asistente (la descripción, en inglés, es lo que lee el modelo; `high` pide teclear una palabra) o
-  `INTERNAL` (centinela falso) para lo que no lo es. Un `dict` con `description` se sigue aceptando y
-  `Operation.ai_spec()` lo lee como uno de los dos: sin descripción, con «Not an assistant tool…»/«System only…» o en
-  una operación que solo corre la plataforma (sin permiso o con uno que ninguna app declara, `declared_permissions()`)
-  es `INTERNAL`. Una herramienta dice además lo que una persona escribiría en el chat para pedirla: `AI(…, asks={"en":
+  Lo que hace una pantalla lo hace también el asistente: una operación con ruta ninja o consulta viva
+  (`live.screens.on_screen`) y con un permiso que declara una app (`declared_permissions()`) es herramienta sin
+  escribir `ai=`, y el modelo lee el primer párrafo de su docstring, en inglés. `ai=` dice lo que eso no dice:
+  - `AI(description=…, risk="normal"|"high", preview=None)`: una descripción mejor, un riesgo alto (`high` pide teclear
+    una palabra) o una herramienta sin pantalla;
+  - `Hidden(reason=…, risk=…)`: la única manera de dejar fuera algo con pantalla, con un motivo de `live.hidden.REASONS`:
+    `secret` (contraseña, PIN, clave), `health` (dato de salud), `system` (tarea del sistema o puerta pública sin
+    sesión), `empties_business` (vacía el negocio) o `identity_document` (documento de identidad). Conserva su `risk`:
+    una automatización nunca hace sola lo que es `high`, sea herramienta o no.
+
+  Lo que no tiene pantalla y no lleva `AI(...)` es una pieza interna y no se marca. `INTERNAL` y un `dict` con
+  `description` son las declaraciones de antes y siguen valiendo hasta que ninguna app las escriba: `Operation.ai_spec()`
+  lee un `dict` sin descripción, con «Not an assistant tool…»/«System only…» o en
+  una operación que solo corre la plataforma (sin permiso o con uno que ninguna app declara)
+  como `INTERNAL`. Una herramienta puede decir además lo que una persona escribiría en el chat para pedirla: `AI(…, asks={"en":
   (…), "es": (…)})` (frases naturales y ambiguas, como las dice la gente: «créame un producto», «súbele el precio al
   café», «what did I sell today?»; nunca el nombre de la operación); el `dict` lo acepta en su clave `"asks"` y
   `live.assistant.asks_of(op)` lo lee de las dos formas, limpio (nada si `ai_spec()` es `INTERNAL`). La selección de herramientas las pesa y la QA del
@@ -237,17 +246,19 @@ metadatos; `live`, `ninja`, `allauth` y `django.contrib.*` no lo son. Detalle en
     un campo posicional, anidado, con atributo o índice, o que nombra un campo que la fila no tiene
     (medidas en inglés); o un `when` que no es una lista de `SetupCheck`, o una condición sin
     exactamente uno de `truthy` y `equals` o sobre un campo que la fila no tiene;
-  - `live.E017`: una operación registrada sin `ai=`, con un `AI` o un `dict` sin descripción, con un `risk` que no
-    es `normal` ni `high`, o con algo que no es `AI`, `INTERNAL` ni un `dict` (ronda 2026-10-22b, PLAN §30);
+  - `live.E017`: una herramienta del asistente sin descripción (ni en su `ai=` ni, si se abre por defecto, en su
+    docstring), un `risk` que no es `normal` ni `high`, un `Hidden` con un motivo fuera de `REASONS`, o un `ai=` que no
+    es `AI`, `Hidden`, `INTERNAL` ni un `dict`;
   - `live.E019`: `LIVE["session_events"]` no es una lista (o tupla), o nombra algo que no es un evento que declare
     la lista `ALL` de algún `events.py` (`declared_events()`; `"*"` tampoco).
-  - `live.E020`: una herramienta (`AI`, nunca `INTERNAL`) de una app listada en el ajuste de Django
+  - `live.E020`: una herramienta de una app listada en el ajuste de Django
     `LIVE_ASSISTANT_ASKS_REQUIRED` (tupla de etiquetas; por defecto `()`) sin `asks` en `en` y en `es` con al menos
     `MIN_ASKS` (2) frases distintas cada uno (sin contar mayúsculas ni espacios), o con una frase vacía, que no es
     texto, igual a su propio nombre (el de la operación o el de la herramienta) o de más de `MAX_ASK_CHARS` (120)
     caracteres; o el propio ajuste que no es una tupla de etiquetas o que nombra una app sin operaciones (una errata
     dejaría pasar todo). Una app se lista cuando todas sus herramientas las dicen: los cientos del Hub no se migran de
-    una vez. `live.E017` no cambia.
+    una vez. La que se abre por defecto (con pantalla y permiso de una app) puede no decir ninguna; si dice alguna, se
+    comprueba igual.
   - `live.E021`: un submódulo del paquete `services/` o `queries/` de una app instalada que nadie importó al
     arrancar (lo importa el `__init__.py` del paquete): sus operaciones no estarían registradas. No cuentan los de
     tests (`test_*`, `*_test`, `conftest`) ni los subpaquetes (`@operation` rechaza una operación en ellos); uno

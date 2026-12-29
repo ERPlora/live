@@ -28,13 +28,14 @@ A project that asks for it (``LIVE["database_cut"]``, ``live.database_cut``) get
 ``DatabaseCut``, 503, instead of the driver's error: the outermost operation says whether it may run again, by how far its
 transaction got. ``repeatable=True`` is a command's own word that a try the database rolled back left nothing behind.
 
-Every operation tells the assistant what it is: ``ai=AI(description=…,
-risk="normal"|"high")`` for a tool, ``ai=INTERNAL`` for what is not one, never by omission (``live.E017``). A ``dict``
-declared before ``AI`` existed is still accepted: ``Operation.ai_spec()`` reads it as one of the two. A tool also says
-what a person would type to ask for it (``asks``, by language): the selection of tools weighs it and the assistant's QA
-is derived from it; ``live.E020`` requires it of the apps a project lists in ``LIVE_ASSISTANT_ASKS_REQUIRED``.
+What a screen does, the assistant does too: an operation with a route or a live query and a permission of an app is its
+tool without saying ``ai=``, told by its docstring. ``ai=AI(description=…, risk="normal"|"high")`` says it better, or
+makes a tool of what has no screen; ``ai=Hidden(reason=…)`` keeps it out, for one of a closed list of reasons. ``INTERNAL``
+and a ``dict`` are the declarations before, read by ``Operation.ai_spec()`` until no app writes them. A tool may say
+what a person would type to ask for it (``asks``, by language): the selection of tools weighs it (``live.E020``).
 """
 
+import inspect
 import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, ContextDecorator, ExitStack, contextmanager, nullcontext
@@ -53,7 +54,9 @@ from live import sensitive
 from live.context import OperationContext, Scope
 from live.database_cut import COMMITTING, CONNECTING, RUNNING, DatabaseCut, command_ended, command_started, is_cut
 from live.errors import LiveMisuse
+from live.hidden import Hidden
 from live.permissions import refusal
+from live.screens import on_screen
 
 Kind = Literal["query", "command"]
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
@@ -138,8 +141,8 @@ class Operation:
     input: type[Schema]
     output: type[Schema]
     expose_api: bool
-    #: ``AI``, ``INTERNAL`` or a ``dict`` (``ai_spec()``); ``None`` only until ``live.E017`` says so.
-    ai: AI | Internal | dict | None
+    #: ``None``: a tool if it opens by default (``ai_spec()``).
+    ai: AI | Hidden | Internal | dict | None
     fn: Callable[[OperationContext, Schema], Any]
     #: ``False``: it touches no database and runs with no transaction open (what waits on the network).
     database: bool = True
@@ -150,14 +153,23 @@ class Operation:
     def app_label(self) -> str:
         return self.name.split(".", 1)[0]
 
-    def ai_spec(self) -> AI | Internal | None:
-        """What ``ai=`` declares, typed: ``AI`` or ``INTERNAL`` as declared; a ``dict`` read as the rules of the Hub's
-        assistant before ``AI`` existed — one without a description, one that says it is no tool (``NOT_A_TOOL``) and
-        one on what only the platform runs (no permission, or one no app declares: its reactions and scheduled tasks)
-        are ``INTERNAL``, any other the tool it describes, with its ``asks`` and what it ``does`` —; ``None`` when it
-        declares nothing (``live.E017``)."""
+    @property
+    def opens_by_default(self) -> bool:
+        """Whether it is a tool without saying so: a person may be given its permission and a screen uses it."""
+        from live.meta import declared_permissions
+
+        return self.permission in declared_permissions() and on_screen(self.name)
+
+    def ai_spec(self) -> AI | Hidden | Internal | None:
+        """What it is to the assistant: as ``ai=`` declares it; without one, the tool its docstring's first paragraph
+        describes if it opens by default, else ``None``. A ``dict`` is ``INTERNAL`` without a description, when it says
+        it is no tool (``NOT_A_TOOL``) or on what only the platform runs (a permission no app declares), else the tool
+        it describes."""
         declared = self.ai
-        if declared is None or isinstance(declared, AI | Internal):
+        if declared is None:
+            said = (inspect.getdoc(self.fn) or "").partition("\n\n")[0]
+            return AI(" ".join(said.split())) if self.opens_by_default else None
+        if isinstance(declared, AI | Hidden | Internal):
             return declared
         if not isinstance(declared, dict):
             return None
@@ -290,7 +302,7 @@ def operation(  # noqa: PLR0913
     input: type[Schema],
     output: type[Schema],
     expose_api: bool = False,
-    ai: AI | Internal | dict | None = None,
+    ai: AI | Hidden | Internal | dict | None = None,
     database: bool = True,
     repeatable: bool = False,
 ) -> Callable[[F], Operation]:

@@ -35,6 +35,7 @@ from live.database_cut import aretrying, cut_of, marked, retrying
 from live.errors import InvalidPayload, LiveMisuse, NotFound, OperationError, signed_out
 from live.meta import all_live_app_configs
 from live.operations import Operation, get, registry
+from live.screens import use
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +200,7 @@ def bind(
             f"bind({op_name!r}): status must be one or more 2xx codes, not {status!r};"
             " a failure answers with the error envelope."
         )
+    use(op.name)
     method = (method or ("GET" if op.kind == "query" else "POST")).upper()
     return router.api_operation(
         [method],

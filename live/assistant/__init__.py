@@ -2,7 +2,7 @@
 the Hub's assistant and the SaaS's panel use the same ones, each with its own tools and its own words.
 
 - **Its tools** (``catalog``) are the operations of the apps on (``active_labels``) that this person may run (the
-  operation's own permission), told to the model by their ``ai=`` (``is_tool``: an ``AI``, never ``INTERNAL``) and
+  operation's own permission), told to the model by their ``ai=`` or their docstring (``is_tool``) and
   never what the project keeps out of the chat (``not_from_chat``). A turn offers only the few of what was asked
   (``relevant``, at most ``MAX_TOOLS``), never the whole catalogue; last, the project's own search of the rest, and
   what the model searched for (``searched``) the next round offers beside the tools it has ``called`` (``offered``,
