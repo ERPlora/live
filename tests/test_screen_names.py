@@ -258,3 +258,24 @@ def test_a_yes_or_no_and_what_looks_like_one_are_never_named_as_each_other(monke
     probe = op("testapp.probe.lookalikes", kind="query", output=LookalikesOut, fn=lambda ctx, data: result)
     told = json.loads(assistant.run_tool(ctx("testapp.manage", language="es"), probe, "{}").content)
     assert told == {**result, assistant.SCREEN_NAMES: {"tracked": {"true": "On"}}}
+
+
+def longer_names(op, written: dict) -> dict:
+    """A project's words that write each row's state by a name ten times its code's length."""
+    return {**written, "rows": [{**row, "status": row["status"] * 10} for row in written["rows"]]}
+
+
+def test_the_projects_rewrite_of_a_named_answer_comes_before_it_is_cut_to_what_the_model_is_told_at_once():
+    rows = [{"status": "open", "note": "a note"}, {"status": "done", "note": "another"}] * 2000
+    told = read({**FIGURES, "rows": rows}, by_name=longer_names)
+    assert len(json.dumps(told, ensure_ascii=False, separators=(",", ":"))) <= assistant.MAX_RESULT_CHARS
+    assert {row["status"] for row in told["rows"]} == {"open" * 10, "done" * 10}
+    assert re.findall(r"\d+", told["cut"])[1] == "4000"
+
+
+def test_the_projects_rewrite_reads_the_answer_with_its_names_and_nothing_else_when_none_is_named():
+    seen = []
+    read(by_name=lambda op, written: seen.append((op.name, written[assistant.SCREEN_NAMES]["status"])) or written)
+    unnamed = {**FIGURES, "status": "vip", "weekday": 0, "rows": [], "best": None, "states": [], "method": "cash", "methods": []}
+    assert read(unnamed, by_name=lambda op, written: {}) == written(unnamed)
+    assert seen == [("testapp.probe.figures", {"open": "status:open@es"})]
