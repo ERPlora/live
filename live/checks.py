@@ -17,11 +17,11 @@ the steps of the charge of Sales (``checkout``) (E006); what they declare is che
 ``settings.LIVE["session_events"]``, the events after which every
 live stream of the channel re-reads its context, is a list of events that some ``events.py`` declares (E019).
 
-Every operation tells the assistant what it is — a tool, ``ai=AI(description=…,
-risk=…)``, or not one, ``ai=INTERNAL`` — never by omission, with a risk of ``RISKS``; a ``dict`` with its
-``description`` is still accepted (E017). Like the metadata checks, it looks at every registered operation.
+Every tool of the assistant tells the model what it does, in its ``ai=`` or in its docstring, with a risk of ``RISKS``;
+what is kept out of it says a reason of ``REASONS`` (E017). Like the metadata checks, it looks at every registered
+operation.
 
-Every tool of the apps a project lists in
+Every tool with no screen of the apps a project lists in
 ``LIVE_ASSISTANT_ASKS_REQUIRED`` says what a person would type to ask for it (``AI.asks``) in English and Spanish, at
 least two distinct phrases each, none its own name nor longer than ``MAX_ASK_CHARS`` (E020). An app is listed once all
 of its tools say them, so the apps take it on one at a time.
@@ -46,6 +46,7 @@ from django.utils import translation
 from live import operations
 from live.assistant import tool_name
 from live.checks_hooks import _hook_errors
+from live.hidden import REASONS, Hidden
 from live.meta import (
     Category,
     LiveAppConfig,
@@ -119,33 +120,41 @@ def check_app_metadata(
 
 @checks.register("live")
 def check_ai_declared(app_configs: Any = None, **kwargs: Any) -> list[checks.CheckMessage]:
-    """E017: every registered operation declares ``ai=``: ``AI(...)``, ``INTERNAL`` or a ``dict`` with its
-    ``description``, and a risk, when it says one, of ``RISKS``."""
+    """E017: every tool of the assistant has a description (its ``ai=``'s, else its docstring), and what ``ai=`` says is
+    well said: a risk of ``RISKS`` and, for what is ``Hidden``, a reason of ``REASONS``."""
     hint = (
-        "Declare ai=AI(description=…, risk='normal'|'high') for an assistant tool (its description tells the model, in "
-        "English, what it does; 'high' asks to type a word before it runs), or ai=INTERNAL for what is not one."
+        "What a screen does the assistant does too, told in English by the docstring of its function. Declare "
+        "ai=AI(description=…, risk='normal'|'high') to say it better ('high' asks to type a word before it runs), or "
+        f"ai=Hidden(reason=…) to keep it out: one of {', '.join(REASONS)}."
     )
     return [
         checks.Error(f"Operation {name!r} {problem}.", hint=hint, obj=name, id="live.E017")
         for name, op in sorted(operations.registry.items())
-        if (problem := _ai_problem(op.ai)) is not None
+        if (problem := _ai_problem(op)) is not None
     ]
 
 
-def _ai_problem(declared: Any) -> str | None:
-    """Why ``declared`` (an operation's ``ai=``) tells the assistant nothing, or ``None``."""
-    if declared is None:
-        return "declares no ai="
-    if isinstance(declared, operations.Internal):
+def _ai_problem(op: operations.Operation) -> str | None:
+    """Why ``op`` tells the assistant nothing, or something it does not take; ``None`` when all is well."""
+    declared = op.ai_spec() if op.ai is None else op.ai
+    if declared is None or isinstance(declared, operations.Internal):
         return None
+    if isinstance(declared, Hidden):
+        if declared.reason not in REASONS:
+            return f"is hidden for the reason {declared.reason!r}; it must be one of {', '.join(REASONS)}"
+        return _risk_problem(declared.risk)
     if isinstance(declared, operations.AI):
         description, risk = declared.description, declared.risk
     elif isinstance(declared, dict):
         description, risk = declared.get("description"), declared.get("risk", "normal")
     else:
-        return f"declares ai={declared!r}, which is neither AI(...), INTERNAL nor a dict"
+        return f"declares ai={declared!r}, which is neither AI(...), Hidden(...), INTERNAL nor a dict"
     if not isinstance(description, str) or not description.strip():
-        return "declares an assistant tool without a description"
+        return "is an assistant tool without a description"
+    return _risk_problem(risk)
+
+
+def _risk_problem(risk: Any) -> str | None:
     if risk not in operations.RISKS:
         return f"declares risk {risk!r}; it must be one of {', '.join(operations.RISKS)}"
     return None
@@ -153,8 +162,8 @@ def _ai_problem(declared: Any) -> str | None:
 
 @checks.register("live")
 def check_assistant_asks(app_configs: Any = None, **kwargs: Any) -> list[checks.CheckMessage]:
-    """E020: every tool (``AI``, never ``INTERNAL``) of an app of ``LIVE_ASSISTANT_ASKS_REQUIRED`` says its asks in
-    each language of ``ASK_LANGUAGES``: at least ``MIN_ASKS`` distinct phrases, none empty, its own name (the
+    """E020: every tool of an app of ``LIVE_ASSISTANT_ASKS_REQUIRED`` says its asks, but the ones that open by default,
+    which may say none, in each language of ``ASK_LANGUAGES``: at least ``MIN_ASKS`` distinct phrases, none empty, its own name (the
     operation's or the tool's) nor longer than ``MAX_ASK_CHARS``; the setting is a tuple of labels that have
     operations."""
     hint = (
@@ -175,12 +184,19 @@ def check_assistant_asks(app_configs: Any = None, **kwargs: Any) -> list[checks.
         if label not in labels
     ]
     for name, op in sorted(operations.registry.items()):
-        if op.app_label in listed and isinstance(op.ai_spec(), operations.AI):
+        if op.app_label in listed and isinstance(op.ai_spec(), operations.AI) and not _may_say_no_asks(op):
             errors += [
                 checks.Error(f"Operation {name!r} {problem}.", hint=hint, obj=name, id="live.E020")
                 for problem in _asks_problems(op)
             ]
     return errors
+
+
+def _may_say_no_asks(op: operations.Operation) -> bool:
+    """Whether ``op`` says no asks and needs none: it opens by default, and its docstring is enough to find it."""
+    declared = op.ai
+    said = declared.asks if isinstance(declared, operations.AI) else (declared or {}).get("asks")
+    return not said and op.opens_by_default
 
 
 def _asks_problems(op: operations.Operation) -> list[str]:  # noqa: C901

@@ -20,6 +20,7 @@ from django.conf import settings
 
 from live.errors import LiveMisuse
 from live.operations import NAME_RE, registry
+from live.screens import use
 
 #: Event name meaning "anything may have changed" (e.g. a notification too big to list its events).
 ALL_EVENTS = "*"
@@ -89,6 +90,7 @@ live_registry = LiveRegistry()
 def live(op_name: str, *, on: list[str]) -> None:
     """Declare ``op_name`` as a live query, re-run after any of the events ``on``."""
     live_registry.register(op_name, on=on)
+    use(op_name)
 
 
 def session_events() -> frozenset[str]:
