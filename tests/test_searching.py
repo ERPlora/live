@@ -110,8 +110,7 @@ class TestOffered:
         searched = found(task, always=ALWAYS)
         assert 0 < len(ALWAYS) + len(searched) < 5  # what was found fits, with room left for the words
         assert got[: len(ALWAYS) + len(searched)] == [*ALWAYS, *searched]
-        assert "table.table.list" in got
-        assert len(got) == 5 + 1
+        assert set(offered("list the tables")) <= set(got)
         assert got[-1] == SEARCH.name
 
     def test_the_latest_search_is_offered_first(self):
@@ -123,18 +122,59 @@ class TestOffered:
         assert got.count("reservation.reservation.create") == 1
 
 
-class TestCalledToolsStay:
-    """The model asked for a change and, refused for a name it does not know, searched for that name's list: the change
-    it has to ask for again was pushed out by what the search found, and it went on with other tools."""
+class TestOfferedToolsStay:
+    """The person asked for a change and the turn offered its tool; the model searched first for the list that finds
+    what to change, and what the search found took the places of that change: it was not offered any more, and the
+    model answered that it had no way to do it."""
 
     SAID = "create a reservation"
+    WRITE = "reservation.reservation.create"
+    TASK = "list the products"
+    #: What a model searches for when its turn lacks a tool: a list, a write, the help, a task no tool does.
+    TASKS = ("list the products", "create a product", "list the customers", "charge a sale", "hello")
+
+    def test_a_search_keeps_the_tool_the_words_offered(self):
+        assert self.WRITE in offered(self.SAID)
+        got = offered(self.SAID, searched=[self.TASK])
+        assert self.WRITE in got
+        assert found(self.TASK, always=ALWAYS)[0] in got
+        assert got[0] == ALWAYS[0]
+        assert got[-1] == SEARCH.name
+
+    def test_whatever_the_model_searches_for_every_tool_the_words_offered_stays(self):
+        """The class: any phrase, any search. Each tool's own description names it and many more, as a long request
+        does, so its words fill the places."""
+        full = 0
+        for op in CATALOGUE.values():
+            said = op.ai.description
+            before = offered(said)
+            full += len(before) == 5 + 1
+            for task in self.TASKS:
+                assert set(before) <= set(offered(said, searched=[task])), (said, task)
+        assert full > len(CATALOGUE) // 2  # positive control: most fill every place a search could take
+
+    def test_what_a_search_adds_takes_the_places_once_more_at_most(self):
+        every = [name for name in CATALOGUE if name not in ALWAYS]
+        for searched in ([self.TASK], list(self.TASKS)):
+            for called in ((), every[:3], every):
+                assert len(offered(self.SAID, searched=searched, called=called)) <= 2 * 5 + 1
+
+
+class TestCalledToolsStay:
+    """The model searched for a change and called it, was refused for a name it does not know and searched for that
+    name's list: the change it has to ask for again was pushed out by what the second search found, and it went on with
+    other tools."""
+
+    SAID = "hello"
+    FIRST = "create a reservation"
     CALLED = "reservation.reservation.create"
     TASK = "list the products"
+    SEARCHED = (FIRST, TASK)
 
     def test_a_search_keeps_the_tool_the_model_had_called(self):
-        assert self.CALLED in offered(self.SAID)
-        assert self.CALLED not in offered(self.SAID, searched=[self.TASK])  # positive control: the search pushes it out
-        got = offered(self.SAID, searched=[self.TASK], called=[self.CALLED])
+        assert self.CALLED in offered(self.SAID, searched=[self.FIRST])
+        assert self.CALLED not in offered(self.SAID, searched=self.SEARCHED)  # positive control: the search pushes it out
+        got = offered(self.SAID, searched=self.SEARCHED, called=[self.CALLED])
         assert self.CALLED in got
         assert found(self.TASK, always=ALWAYS)[0] in got
         assert got[0] == ALWAYS[0]
@@ -143,7 +183,7 @@ class TestCalledToolsStay:
     def test_what_stays_takes_no_place_more(self):
         every = [name for name in CATALOGUE if name not in ALWAYS]
         for called in (every[:1], every[:3], every):
-            assert len(offered(self.SAID, searched=[self.TASK], called=called)) == 5 + 1
+            assert len(offered(self.SAID, searched=self.SEARCHED, called=called)) == 5 + 1
 
     def test_without_a_search_the_words_alone_say_what_is_offered(self):
         assert self.CALLED not in offered(self.TASK)
@@ -151,10 +191,12 @@ class TestCalledToolsStay:
 
     def test_calling_a_tool_already_offered_changes_nothing_of_what_is_offered(self):
         """The tools travel first in each call to the model, so another order would cost reading them all again."""
-        before = offered(self.SAID, searched=[self.TASK], called=[self.CALLED], places=8)
-        for name in before[:-1]:
-            assert offered(self.SAID, searched=[self.TASK], called=[self.CALLED, name], places=8) == before, name
-            assert offered(self.SAID, searched=[self.TASK], called=[name, self.CALLED], places=8) == before, name
+        for said in (self.SAID, "list the tables"):  # a tool the words offered too
+            for earlier in ((), (self.CALLED,)):
+                before = offered(said, searched=self.SEARCHED, called=earlier, places=8)
+                for name in before[:-1]:
+                    assert offered(said, searched=self.SEARCHED, called=[*earlier, name], places=8) == before, name
+                    assert offered(said, searched=self.SEARCHED, called=[name, *earlier], places=8) == before, name
 
     def test_the_called_ones_take_half_the_places_at_most_the_latest_first(self):
         """However many tools a long request used, what the model has just searched for is offered."""
@@ -172,12 +214,12 @@ class TestCalledToolsStay:
         assert offered("hello", searched=[self.TASK], called=[*called, called[0]], places=8) == got
 
     def test_what_is_always_at_hand_takes_no_place_of_the_called_ones(self):
-        got = offered(self.SAID, searched=[self.TASK], called=[self.CALLED, *ALWAYS], places=3)
+        got = offered(self.SAID, searched=self.SEARCHED, called=[self.CALLED, *ALWAYS], places=3)
         assert self.CALLED in got
 
     def test_a_tool_the_person_no_longer_holds_does_not_come_back(self):
         held = {name: op for name, op in CATALOGUE.items() if name != self.CALLED}
-        assert self.CALLED not in offered(self.SAID, searched=[self.TASK], called=[self.CALLED], tools=held)
+        assert self.CALLED not in offered(self.SAID, searched=self.SEARCHED, called=[self.CALLED], tools=held)
 
 
 class TestCalled:
