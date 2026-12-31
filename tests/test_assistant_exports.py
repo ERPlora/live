@@ -6,6 +6,7 @@ from live import assistant
 #: ``live`` imports from it (``live.assistant_qa``, ``live.checks``).
 READ_FROM_OUTSIDE = (
     "CHOICES_OF",
+    "Datum",
     "LEFT_OUT",
     "MAX_ROUNDS",
     "MAX_TOOLS",
@@ -32,6 +33,7 @@ READ_FROM_OUTSIDE = (
     "confirmed",
     "declined",
     "description",
+    "each_datum",
     "error_content",
     "field",
     "generated_title",
@@ -57,6 +59,7 @@ READ_FROM_OUTSIDE = (
     "rounds",
     "run",
     "run_tool",
+    "schema_data",
     "sends_amount",
     "stem",
     "stems",
