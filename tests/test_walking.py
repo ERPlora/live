@@ -148,3 +148,32 @@ def test_a_schema_that_names_itself_is_walked_a_few_levels_deep_and_ends():
     paths = [path for path, *_ in declared(TreeOut.model_json_schema())]
     assert "children[].name" in paths
     assert max(path.count("[]") for path in paths) < 10
+
+
+class InnermostOut(Schema):
+    rows: list[ItemOut]
+
+
+class FourthOut(Schema):
+    inner: InnermostOut | None
+
+
+class ThirdOut(Schema):
+    inner: FourthOut | None
+
+
+class SecondOut(Schema):
+    inner: ThirdOut | None
+
+
+class NestedOut(Schema):
+    inner: SecondOut | None
+    last: str | None = Field(json_schema_extra={"choices_of": "status"})
+
+
+def test_a_union_is_its_datum_in_another_shape_not_a_level_deeper_and_keeps_what_the_datum_says_itself():
+    """A schema that names nothing twice is walked whole: an optional object is one level, as a required one, and the
+    mark of an optional datum is its own."""
+    found = declared(NestedOut.model_json_schema())
+    assert ("inner.inner.inner.inner.rows[].status", "status", None, ["open", "done"]) in found
+    assert ("last", "last", "status", None) in found

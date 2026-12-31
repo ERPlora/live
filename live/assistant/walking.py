@@ -69,7 +69,7 @@ def _inner(key: str, props: dict, values: dict | None, at: Datum) -> tuple[dict,
     return {}, at.key(key)
 
 
-#: How deep a schema is walked alone: one may name itself.
+#: How deep a schema is walked alone: one may name itself. A union is its datum in another shape, not a level deeper.
 MAX_DEPTH = 8
 
 
@@ -91,7 +91,7 @@ def _declared(prop: dict, defs: dict, at: Datum, depth: int) -> Iterator[tuple[D
         outer = {key: inner for key, inner in prop.items() if key not in ("anyOf", "oneOf", "discriminator")}
         for branch in branches:
             if branch.get("type") != "null":
-                yield from _declared({**branch, **outer}, defs, at, depth + 1)
+                yield from _declared({**branch, **outer}, defs, at, depth)
         return
     at = replace(at, mark=prop.get(CHOICES_OF, at.mark))
     yield at, prop
