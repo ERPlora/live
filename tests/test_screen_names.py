@@ -8,7 +8,7 @@ a write's card says (``choice_label``), of the field a ``choices_of`` mark names
 
 import json
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 import pytest
 from django.apps import apps
@@ -117,6 +117,36 @@ def test_the_name_of_a_value_is_the_one_its_field_gives_it_or_none():
         assert screen_names.screen_name(figures_op, "status", None, "done") == "status:done@es"
         assert screen_names.screen_name(figures_op, "methods", "sale.method", "card") == "method:card@es"
         assert screen_names.screen_name(figures_op, "note", None, "open") is None
+
+
+# ── The values of an object whose keys are open ─────────────────────────────────────────────────────────────────────
+
+#: A value whose field is ``status``, wherever it goes.
+MarkedStatus = Annotated[str, Field(json_schema_extra={"choices_of": "status"})]
+
+
+class OpenOut(Schema):
+    granted: dict[str, list[MarkedStatus]] = Field(description="By app, as an API key's actions: each item marked.")
+    marked: dict[str, str] = Field(json_schema_extra={"choices_of": "status"})
+    status: dict[str, Status]
+
+
+OPEN = {"granted": {"sale": ["open", "done"], "*": ["vip", "open"]}, "marked": {"a": "done"}, "status": {"x": "open", "y": "vip"}}
+
+
+def test_the_values_of_an_object_whose_keys_are_open_are_named_once_by_its_mark_or_name_under_its_datum():
+    """Their key is data (an app, a datum's name), not the name of a field: they are named as their object, the way a
+    write's card says them, by the mark of their items, the object's own mark or else the object's name."""
+    open_op = op("testapp.probe.open", kind="query", output=OpenOut, fn=lambda ctx, data: OPEN)
+    told = json.loads(assistant.run_tool(ctx("testapp.manage", language="es"), open_op, "{}").content)
+    assert told == {
+        **OPEN,
+        assistant.SCREEN_NAMES: {
+            "granted": {"open": "status:open@es", "done": "status:done@es"},
+            "marked": {"done": "status:done@es"},
+            "status": {"open": "status:open@es"},
+        },
+    }
 
 
 # ── A record a datum of the result names by its key ─────────────────────────────────────────────────────────────────

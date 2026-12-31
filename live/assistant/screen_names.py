@@ -3,7 +3,8 @@
 The model never sees a result's schema and repeats a code as it reads it: it wrote «lead» and «walk_in» for what a
 customer's card calls «Contacto» and «En el local». A result that holds such values carries, once, the name of each
 one in the person's language under the path of its datum (``SCREEN_NAMES``: ``{"rows.lifecycle_stage": {"lead":
-"Contacto"}}``), so a list of a hundred rows names each value once. The name is the one the card of a write says
+"Contacto"}}``), so a list of a hundred rows names each value once; the values of an object whose keys are open are
+named as their object (``each_datum``): an API key's actions by app, under ``scopes``. The name is the one the card of a write says
 (``choice_label``): the label the app's models give the value — its field's ``choices``, else the closed list the app
 declares — of the field a ``choices_of`` mark names, else of the datum's own name. A name that only changes the case of
 its code says nothing more and is left out. A yes or no is told the same way when its app names the two (``{"track_stock":
@@ -19,8 +20,9 @@ from typing import Any
 
 from django.utils import translation
 
-from live.assistant.fields import CHOICES_OF, REFERS, choice_label, choices_of, fitting, is_money
+from live.assistant.fields import CHOICES_OF, REFERS, choice_label, choices_of, is_money
 from live.assistant.tools import output_schema
+from live.assistant.walking import Datum, each_datum
 from live.operations import Operation
 
 #: Where a result carries the name of each value its screens name, by the path of its datum.
@@ -43,12 +45,12 @@ def screen_names(
     op: Operation, written: dict, language: str, reference: Reference | None = None
 ) -> dict[str, dict[str, str]]:
     """The names, in ``language``, of the values of ``written`` (``op``'s result in JSON) its screens name, and of the
-    records it names by their key when the project reads them (``reference``): by the path of their datum (its names
-    from the top, joined by dots, a list's items under the list's), then by their code."""
+    records it names by their key when the project reads them (``reference``): by the path of their datum (``Datum``),
+    then by their code."""
     schema = output_schema(op)
-    gathered = _Gathered(op, schema.get("$defs", {}), reference)
+    gathered = _Gathered(op, reference)
     with translation.override(language):
-        gathered.take(written, schema, "", None)
+        each_datum(written, schema, schema.get("$defs", {}), gathered.name_one)
     named = {path: {code: name for code, name in names.items() if name is not None} for path, names in gathered.found.items()}
     return {path: names for path, names in named.items() if names}
 
@@ -59,32 +61,17 @@ class _Gathered:
     name it nothing more than its code)."""
 
     op: Operation
-    defs: dict
     reference: Reference | None = None
     found: dict[str, dict[str, str | None]] = field(default_factory=dict)
 
-    def take(self, value: Any, prop: dict, path: str, mark: str | None) -> None:
-        """Each code inside ``value``, whose schema is ``prop``, at ``path``; ``mark``: the ``choices_of`` mark that names
-        its field, a list's for its items too."""
-        prop = fitting(value, prop, self.defs)
-        mark = prop.get(CHOICES_OF, mark)
-        if isinstance(value, dict):
-            props = prop.get("properties", {})
-            for key, inner in value.items():
-                self.take(inner, props.get(key, {}), f"{path}.{key}" if path else key, None)
-        elif isinstance(value, list):
-            items = prop.get("items")
-            for item in value:
-                self.take(item, items if isinstance(items, dict) else {}, path, mark)
-        else:
-            self.name_one(value, prop, path, mark)
-
-    def name_one(self, value: Any, prop: dict, path: str, mark: str | None) -> None:
-        """``value``, neither an object nor a list, by its record's name (``reference``) or its screens' name."""
+    def name_one(self, value: Any, prop: dict, at: Datum) -> Any:
+        """``value``, neither an object nor a list, whose schema is ``prop``, by its record's name (``reference``) or
+        its screens' name; as it was."""
         if self.reference is not None and _is_record_key(value, prop):
-            self.name(value, path, lambda: self.reference(value, prop))
+            self.name(value, at.path, lambda: self.reference(value, prop))
         elif _is_code(value, prop):
-            self.name(value, path, lambda: screen_name(self.op, path.rpartition(".")[2], mark, value))
+            self.name(value, at.path, lambda: screen_name(self.op, at.name, at.mark, value))
+        return value
 
     def name(self, value: Any, path: str, naming: Callable[[], Any]) -> None:
         """``value`` at ``path`` by the name ``naming`` gives it, asked once per path and code."""

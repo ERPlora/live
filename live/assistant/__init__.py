@@ -9,7 +9,9 @@ the Hub's assistant and the SaaS's panel use the same ones, each with its own to
   ``found``). A tool runs as the person, by its own operation (``run_tool``): the same permission, transaction and
   refusals as the button on the screen. Its result names each value of a closed list it holds as the screens do
   (``SCREEN_NAMES``, ``screen_name``), and each record it names by its key as the project reads it (``reference``),
-  beside its code, since the model repeats a code as it reads it.
+  beside its code, since the model repeats a code as it reads it. Each value is named by where it is (``Datum``,
+  ``each_datum``): a list's items and the values of an object whose keys are open are their list's or their object's;
+  a check of every datum a schema may hold walks it alone (``schema_data``).
 - **A write never runs without the person's yes**: its card (``card``) says what it will send, each datum by its name
   in the person's language (the title its schema gives it, else the name its app's models give that field: their
   metadata, no query) and in words (``Words``: a moment, a record, an amount, as the project says them; a value of a
@@ -145,4 +147,9 @@ from live.assistant.vocabulary import (
     SWITCHES,
     SYNONYMS,
     VERBS,
+)
+from live.assistant.walking import (
+    Datum,
+    each_datum,
+    schema_data,
 )
