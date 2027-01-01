@@ -195,7 +195,7 @@ def preview(
     *,
     words_of_answer: Callable[[Operation, OperationContext, dict], Words] = PlainWords.of_answer,
 ) -> tuple[ToolOutcome | None, list[dict] | None]:
-    """What the dangerous write ``op`` will do with ``arguments``, as its app says it: the read its ``ai=`` names
+    """What the dangerous write ``op`` will do with ``arguments``, as its app says it: the read it names
     (``preview_of``: ``{"operation": <a query of its app>, "fields": [<data of its answer>]}``), run as ``ctx``'s
     person — their permissions, their business — with the data of the write its input takes. The card's data, by their
     names in the person's language and in the words of the answer (``words_of_answer``: its amounts in the currency it
