@@ -16,7 +16,7 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
 ## Contrato (resumen; detalle en el plan §4.1 y en PLAN §16.2)
 
 - **Operaciones**: `@operation("<app>.<entidad>.<acción>", kind="query"|"command", permission, input,
-  output, expose_api=False, ai=…, database=True)`; `query` solo en `queries.py` (transacción `READ ONLY`,
+  output, expose_api=False, ai=…, confirm=…, not_for_models=…, database=True)`; `query` solo en `queries.py` (transacción `READ ONLY`,
   `statement_timeout` 5 s), `command` solo en `services.py`. Cada uno puede ser un fichero o un paquete de un nivel
   (`services/<módulo>.py`, `queries/<módulo>.py`) cuyo `__init__.py` importa cada submódulo: importarlo es lo que
   registra sus operaciones, y `live.E021` avisa del submódulo que nadie importa. Ningún submódulo se llama
@@ -34,6 +34,13 @@ desde la tenencia, `use_hub`) y el SaaS el suyo (el usuario); el resto (`live.sp
     `secret` (contraseña, PIN, clave), `health` (dato de salud), `system` (tarea del sistema o puerta pública sin
     sesión), `empties_business` (vacía el negocio) o `identity_document` (documento de identidad). Conserva su `risk`:
     una automatización nunca hace sola lo que es `high`, sea herramienta o no.
+
+  Lo que se resuelve antes de ejecutar una operación con el sí de una persona no es texto para el modelo y tiene su
+  propio sitio: `confirm=Confirm(risk="high", preview=…, check=…, approved_as=…, summary=…, items=…, in_person=…,
+  yes_permission=…)` (`live.confirm`). `live` lee `risk` y `preview`; lo demás lo lee el proyecto. Y
+  `not_for_models="<motivo>"`, de los mismos `REASONS`, dice que no se ofrece a ningún modelo sin escribir `ai=`. Quien
+  lo lee usa `Operation.confirmation`, que toma `confirm=` o, si no está, lo que diga `ai=`; decirlo en los dos sitios
+  es `LiveMisuse`.
 
   Lo que no tiene pantalla y no lleva `AI(...)` es una pieza interna y no se marca. `INTERNAL` y un `dict` con
   `description` son las declaraciones de antes y siguen valiendo hasta que ninguna app las escriba: `Operation.ai_spec()`

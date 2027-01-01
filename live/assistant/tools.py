@@ -6,9 +6,10 @@ from typing import Any
 
 from django.utils.translation import pgettext_lazy
 
+from live.confirm import risk_said
 from live.context import OperationContext
 from live.meta import LiveAppConfig, all_live_app_configs
-from live.operations import AI, Hidden, Operation, registry
+from live.operations import AI, Operation, registry
 
 
 #: The tools a turn offers at most before the model searches for more: the gateway takes 256, but the model providers
@@ -58,19 +59,14 @@ def description(op: Operation) -> str:
 
 
 def risk(op: Operation) -> str:
-    """``high`` when ``op``'s ``ai=`` says so (a ``Hidden``'s too, tool or not: an automation never runs it alone),
-    ``normal`` otherwise."""
-    declared = op.ai
-    said = declared.risk if isinstance(declared, AI | Hidden) else declared.get("risk") if isinstance(declared, dict) else None
-    return "high" if said == "high" else "normal"
+    """``high`` when ``op`` says so (``Operation.confirmation``; what is kept out of the assistant too: an automation never
+    runs it alone), ``normal`` otherwise."""
+    return risk_said(op.confirmation)
 
 
 def preview_of(op: Operation) -> Any:
-    """What ``op``'s ``ai=`` declares as its preview, or ``None``."""
-    declared = op.ai
-    if isinstance(declared, AI):
-        return declared.preview
-    return declared.get("preview") if isinstance(declared, dict) else None
+    """What ``op`` declares as its preview (``Operation.confirmation``), or ``None``."""
+    return op.confirmation.preview
 
 
 def asks_of(op: Operation) -> dict[str, tuple[str, ...]]:

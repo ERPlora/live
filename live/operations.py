@@ -33,6 +33,9 @@ tool without saying ``ai=``, told by its docstring. ``ai=AI(description=…, ris
 makes a tool of what has no screen; ``ai=Hidden(reason=…)`` keeps it out, for one of a closed list of reasons. ``INTERNAL``
 and a ``dict`` are the declarations before, read by ``Operation.ai_spec()`` until no app writes them. A tool may say
 what a person would type to ask for it (``asks``, by language): the selection of tools weighs it (``live.E020``).
+
+``confirm=Confirm(…)`` says its risk and the reads before the yes without ``ai=``, and ``not_for_models="<reason>"``, why no
+model is offered it.
 """
 
 import inspect
@@ -42,7 +45,7 @@ from contextlib import AbstractContextManager, ContextDecorator, ExitStack, cont
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cache, partial
-from typing import Any, Literal, Self, TypeVar
+from typing import Any, Literal, TypeVar
 
 import pydantic
 from django.conf import settings
@@ -51,10 +54,11 @@ from django.utils.module_loading import import_string
 from ninja import Schema
 
 from live import sensitive
+from live.confirm import Confirm, confirm_in, refuse_twice, risk_said
 from live.context import OperationContext, Scope
 from live.database_cut import COMMITTING, CONNECTING, RUNNING, DatabaseCut, command_ended, command_started, is_cut
 from live.errors import LiveMisuse
-from live.hidden import Hidden
+from live.hidden import INTERNAL, Hidden, Internal, Reason
 from live.permissions import refusal
 from live.screens import on_screen
 
@@ -109,30 +113,6 @@ class AI:
     does: tuple[str, ...] = ()
 
 
-class Internal:
-    """What is not an assistant tool: the platform's reactions, scheduled tasks and doors, a screen's own reads, a file.
-    One instance, ``INTERNAL``; falsy, as no declaration is, so ``op.ai or {}`` reads it as nothing for the assistant."""
-
-    _instance: Internal | None = None
-
-    def __new__(cls) -> Self:
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
-    def __repr__(self) -> str:
-        return "INTERNAL"
-
-    def __bool__(self) -> bool:
-        return False
-
-    def __reduce__(self) -> str:
-        return "INTERNAL"
-
-
-INTERNAL = Internal()
-
-
 @dataclass(eq=False)
 class Operation:
     name: str
@@ -148,6 +128,15 @@ class Operation:
     database: bool = True
     #: A command that touches nothing but its database: a cut before its COMMIT may run it again (``live.database_cut``).
     repeatable: bool = False
+    #: ``None``: what its ``ai=`` says of it, if anything (``confirmation``).
+    confirm: Confirm | None = None
+    #: Why no model is offered it (``live.hidden.REASONS``).
+    not_for_models: Reason | None = None
+
+    @property
+    def confirmation(self) -> Confirm:
+        """What is settled before it runs on a person's yes, wherever it says it."""
+        return confirm_in(self.ai) if self.confirm is None else self.confirm
 
     @property
     def app_label(self) -> str:
@@ -165,24 +154,23 @@ class Operation:
         describes if it opens by default, else ``None``. A ``dict`` is ``INTERNAL`` without a description, when it says
         it is no tool (``NOT_A_TOOL``) or on what only the platform runs (a permission no app declares), else the tool
         it describes."""
-        declared = self.ai
-        if declared is None:
+        if self.not_for_models is not None:
+            return Hidden(self.not_for_models, self.confirmation.risk)
+        if isinstance(self.ai, dict):
+            return self._told_by(self.ai)
+        if self.ai is None and self.opens_by_default:
             said = (inspect.getdoc(self.fn) or "").partition("\n\n")[0]
-            return AI(" ".join(said.split())) if self.opens_by_default else None
-        if isinstance(declared, AI | Hidden | Internal):
-            return declared
-        if not isinstance(declared, dict):
-            return None
-        description = str(declared.get("description", "")).strip()
-        if not description or description.startswith(NOT_A_TOOL):
-            return INTERNAL
+            return AI(" ".join(said.split()), self.confirmation.risk, self.confirmation.preview)
+        return self.ai if isinstance(self.ai, AI | Hidden | Internal) else None
+
+    def _told_by(self, declared: dict) -> AI | Internal:
         from live.meta import declared_permissions
 
-        if self.permission is None or self.permission not in declared_permissions():
+        description = str(declared.get("description", "")).strip()
+        if not description or description.startswith(NOT_A_TOOL) or self.permission not in declared_permissions():
             return INTERNAL
-        risk = "high" if declared.get("risk") == "high" else "normal"
-        does = tuple(declared.get("does") or ())
-        return AI(description, risk, declared.get("preview"), declared.get("asks") or {}, does)
+        confirm, does = self.confirmation, tuple(declared.get("does") or ())
+        return AI(description, risk_said(confirm), confirm.preview, declared.get("asks") or {}, does)
 
     def __call__(self, ctx: OperationContext, data: Schema) -> Schema:
         self._authorize(ctx, data)
@@ -291,7 +279,8 @@ def _in_door(module: str, door: str) -> bool:
 
 
 def _declaration(op: Operation) -> tuple:
-    return (op.fn, op.kind, op.permission, op.input, op.output, op.expose_api, op.ai, op.database, op.repeatable)
+    said = (op.ai, op.confirm, op.not_for_models, op.database, op.repeatable)
+    return (op.fn, op.kind, op.permission, op.input, op.output, op.expose_api, *said)
 
 
 def operation(  # noqa: PLR0913
@@ -305,6 +294,8 @@ def operation(  # noqa: PLR0913
     ai: AI | Hidden | Internal | dict | None = None,
     database: bool = True,
     repeatable: bool = False,
+    confirm: Confirm | None = None,
+    not_for_models: Reason | None = None,
 ) -> Callable[[F], Operation]:
     """Declare and register an operation; misdeclarations fail at import time.
 
@@ -322,6 +313,7 @@ def operation(  # noqa: PLR0913
             raise LiveMisuse(f"Operation {name!r}: {role} must be a ninja Schema class, not {schema!r}.")
     if repeatable and (kind != "command" or not database):
         raise LiveMisuse(f"Operation {name!r}: repeatable is the word of a command that uses its database.")
+    refuse_twice(name, ai, confirm, not_for_models)
 
     def register(fn: F) -> Operation:
         door = DOORS[kind]
@@ -341,6 +333,8 @@ def operation(  # noqa: PLR0913
             fn=fn,
             database=database,
             repeatable=repeatable,
+            confirm=confirm,
+            not_for_models=not_for_models,
         )
         existing = registry.get(name)
         if existing is not None:

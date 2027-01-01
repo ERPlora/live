@@ -130,7 +130,7 @@ def check_ai_declared(app_configs: Any = None, **kwargs: Any) -> list[checks.Che
     return [
         checks.Error(f"Operation {name!r} {problem}.", hint=hint, obj=name, id="live.E017")
         for name, op in sorted(operations.registry.items())
-        if (problem := _ai_problem(op)) is not None
+        if (problem := _ai_problem(op) or _risk_problem(op.confirmation.risk)) is not None
     ]
 
 
